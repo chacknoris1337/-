@@ -122,6 +122,9 @@ test('server replicates block changes and includes them in the next join snapsho
   const savedAck=waitMessage(a,'player:saved');
   a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:playerState}));
   await savedAck;
+  const rejectedSave=waitMessage(a,'player:error');
+  a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:{...playerState,player:{...playerState.player,pos:[0,999,0]}}}));
+  assert.match((await rejectedSave).message,/Некорректные данные/);
   const closed=new Promise(resolve=>a.once('close',resolve));
   a.close();
   await closed;

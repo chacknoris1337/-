@@ -27,7 +27,7 @@ function json(res, code, data) {
 }
 function makeRoom({ id, name, seed, createdAt=Date.now(), changes={}, changesLoaded=true }) {
   const world = { version:1, id, name, seed:String(seed), mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
-  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editKeys:new Set(), playerStates:new Map(), world };
+  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editKeys:new Set(), playerStates:new Map(), pendingPlayers:new Set(), world };
 }
 
 async function initPersistence() {
@@ -217,22 +217,27 @@ async function onMessage(ws, raw) {
     const roomId = String(msg.room || '').toUpperCase();
     const room = rooms.get(roomId);
     if (!room) return send(ws, { type:'error', message:'Такого мира нет в списке серверов' });
-    try { await loadRoomChanges(room); }
-    catch (error) {
-      console.error('Could not load room changes:', error.message);
-      return send(ws, { type:'error', message:'Не удалось загрузить сохранённый мир' });
-    }
     const playerId=typeof msg.playerId==='string'&&/^[a-zA-Z0-9_-]{8,64}$/.test(msg.playerId)
       ?msg.playerId
       :Math.random().toString(36).slice(2,14);
-    if([...clients.values()].some(peer=>peer.room===roomId&&peer.playerId===playerId))
+    if(room.pendingPlayers.has(playerId)||[...clients.values()].some(peer=>peer.room===roomId&&peer.playerId===playerId))
       return send(ws,{type:'error',message:'Этот профиль уже подключён к миру'});
+    room.pendingPlayers.add(playerId);
+    try { await loadRoomChanges(room); }
+    catch (error) {
+      room.pendingPlayers.delete(playerId);
+      console.error('Could not load room changes:', error.message);
+      return send(ws, { type:'error', message:'Не удалось загрузить сохранённый мир' });
+    }
     let playerState;
     try { playerState=await loadPlayerState(room,playerId); }
     catch(error){
+      room.pendingPlayers.delete(playerId);
       console.error('Could not load player save:',error.message);
       return send(ws,{type:'error',message:'Не удалось загрузить сохранение игрока'});
     }
+    if(ws.readyState!==WebSocket.OPEN){room.pendingPlayers.delete(playerId);return;}
+    room.pendingPlayers.delete(playerId);
     const savedPos=playerState?.player?.pos;
     const peer = { id:Math.random().toString(36).slice(2,10), playerId, room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:savedPos?.[0]||0, y:savedPos?.[1]||0, z:savedPos?.[2]||0, yaw:playerState?.player?.yaw||0 };
     clients.set(ws, peer);
