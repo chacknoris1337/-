@@ -120,6 +120,7 @@ test('all structure templates are deterministic and grouped by chunk', () => {
       assert.equal(first.chests.size, 4);
       assert.ok(first.chunks.size > 1);
     }
+    if (type === 'crypt') assert.equal(first.chests.size, 3);
   }
 });
 
@@ -209,7 +210,7 @@ test('multiplayer villagers block unsynchronized client-side trading', () => {
 
 test('generatorVersion 3 adds deterministic travel camps without changing version 2 placement', () => {
   const { api } = loadAdventure();
-  let camps = 0;
+  let camps = 0, crypts = 0;
   for (let seed = 0; seed < 300; seed++) {
     const data = { seed: `camp-${seed}` };
     const make = version => {
@@ -222,9 +223,12 @@ test('generatorVersion 3 adds deterministic travel camps without changing versio
     const record = make(3);
     assert.deepEqual(record, make(3));
     if (record?.type === 'camp') camps++;
+    if (record?.type === 'crypt') crypts++;
     assert.notEqual(make(2)?.type, 'camp');
+    assert.notEqual(make(2)?.type, 'crypt');
   }
   assert.ok(camps > 0, 'new worlds should place travel camps');
+  assert.ok(crypts > 0, 'new worlds should place crypts');
 });
 
 test('legacy generatorVersion 1 does not acquire new structure types', () => {
