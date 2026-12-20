@@ -34,6 +34,19 @@ function openSocket(port) {
   });
 }
 
+function waitMessages(socket,type,count,timeout=2000){
+  return new Promise((resolve,reject)=>{
+    const found=[];
+    const timer=setTimeout(()=>finish(new Error(`timed out waiting for ${count} ${type} messages`)),timeout);
+    const onMessage=raw=>{
+      let data;try{data=JSON.parse(raw)}catch{return}
+      if(data.type===type){found.push(data);if(found.length===count)finish(null,found)}
+    };
+    function finish(error,data){clearTimeout(timer);socket.off('message',onMessage);if(error)reject(error);else resolve(data)}
+    socket.on('message',onMessage);
+  });
+}
+
 function waitMessage(socket, type, timeout = 2000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error(`timed out waiting for ${type}`)), timeout);
@@ -79,7 +92,8 @@ test('server replicates block changes and includes them in the next join snapsho
   sockets.push(a);
   const welcomeA = waitMessage(a, 'welcome');
   a.send(JSON.stringify({ type: 'join', name: 'A', playerId: 'stable-profile-0001', room: room.id }));
-  await welcomeA;
+  const initialWorld=await welcomeA;
+  assert.equal(initialWorld.world.generatorVersion,3);
   const duplicate=await openSocket(port);sockets.push(duplicate);
   const duplicateError=waitMessage(duplicate,'error');
   duplicate.send(JSON.stringify({type:'join',name:'A tab',playerId:'stable-profile-0001',room:room.id}));
@@ -89,14 +103,73 @@ test('server replicates block changes and includes them in the next join snapsho
   const welcomeB = waitMessage(b, 'welcome');
   b.send(JSON.stringify({ type: 'join', name: 'B', playerId: 'stable-profile-0002', room: room.id }));
   await welcomeB;
+  const group=await Promise.all(Array.from({length:6},(_,index)=>openSocket(port)));
+  sockets.push(...group);
+  const joinedGroup=waitMessages(a,'joined',group.length);
+  const groupWelcomes=group.map((socket,index)=>waitMessage(socket,'welcome').then(welcome=>({welcome,index})));
+  group.forEach((socket,index)=>socket.send(JSON.stringify({type:'join',name:`Guest ${index+1}`,playerId:`guest-profile-${String(index+1).padStart(4,'0')}`,room:room.id})));
+  const [joinedPlayers,...welcomes]=await Promise.all([joinedGroup,...groupWelcomes]);
+  assert.equal(joinedPlayers.length,6);
+  assert.equal(welcomes.length,6);
+  assert.ok(welcomes.every(({welcome})=>welcome.world.seed===initialWorld.world.seed));
+  const pongA=waitMessage(a,'net:pong');
+  a.send(JSON.stringify({type:'net:ping',nonce:'test-ping-0001'}));
+  assert.equal((await pongA).nonce,'test-ping-0001');
+  const chatB=waitMessage(b,'chat');
+  a.send(JSON.stringify({type:'chat',text:' Привет <друзья> '}));
+  const chatMessage=await chatB;
+  assert.equal(chatMessage.text,'Привет <друзья>');
+  assert.equal(chatMessage.name,'A');
 
   const positionB = waitMessage(b, 'position');
   a.send(JSON.stringify({ type: 'position', x: 10, y: 20, z: 10, yaw: 0 }));
   await positionB;
+  const speedError=waitMessage(a,'position:error');
+  a.send(JSON.stringify({type:'position',x:1000,y:20,z:10,yaw:0}));
+  const rejectedMovement=await speedError;
+  assert.match(rejectedMovement.message,/быстрое перемещение/);
+  assert.deepEqual(rejectedMovement.position,{x:10,y:20,z:10,yaw:0});
   const blockB = waitMessage(b, 'block:update');
-  a.send(JSON.stringify({ type: 'block:update', x: 10, y: 20, z: 10, id: 3 }));
-  const update = await blockB;
+  const blockAckA=waitMessage(a,'block:update');
+  const blockAction={type:'block:update',actionId:'block-action-0001',x:10,y:20,z:10,id:3};
+  a.send(JSON.stringify(blockAction));
+  const [update,ackA]=await Promise.all([blockB,blockAckA]);
   assert.deepEqual([update.x, update.y, update.z, update.id], [10, 20, 10, 3]);
+  assert.equal(ackA.revision,1);
+  const replayed=waitMessage(a,'block:update');
+  a.send(JSON.stringify(blockAction));
+  const replayAck=await replayed;
+  assert.equal(replayAck.replay,true);
+  assert.equal(replayAck.revision,ackA.revision);
+
+  const movedA=waitMessage(a,'position');
+  b.send(JSON.stringify({type:'position',x:11,y:20,z:10,yaw:0}));
+  await movedA;
+  await new Promise(resolve=>setTimeout(resolve,25));
+  const updateA=waitMessage(a,'block:update'),updateB=waitMessage(b,'block:update'),raceError=waitMessage(b,'block:error');
+  a.send(JSON.stringify({type:'block:update',actionId:'block-race-a0001',x:11,y:20,z:10,id:4,previousId:3}));
+  b.send(JSON.stringify({type:'block:update',actionId:'block-race-b0001',x:11,y:20,z:10,id:5,previousId:3}));
+  const [raceAck,raceReplica,raceRejected]=await Promise.all([updateA,updateB,raceError]);
+  assert.equal(raceAck.revision,2);
+  assert.equal(raceReplica.revision,2);
+  assert.equal(raceRejected.currentId,4);
+  assert.equal(raceRejected.revision,2);
+  const late=await openSocket(port);sockets.push(late);
+  const lateWelcome=waitMessage(late,'welcome');
+  late.send(JSON.stringify({type:'join',name:'late',playerId:'stable-profile-0004',room:room.id}));
+  const lateSnapshot=await lateWelcome;
+  const racedIndex=11+10*16+20*256;
+  assert.equal(lateSnapshot.world.changes['0,0'][racedIndex],4);
+  assert.equal(lateSnapshot.world.revision,2);
+  await new Promise(resolve=>setTimeout(resolve,25));
+  const noopAck=waitMessage(a,'block:update');
+  a.send(JSON.stringify({type:'block:update',actionId:'block-noop-00001',x:11,y:20,z:10,id:4,previousId:4}));
+  assert.equal((await noopAck).revision,2);
+  const reusedIdError=waitMessage(a,'block:error');
+  a.send(JSON.stringify({type:'block:update',actionId:'block-race-a0001',x:11,y:20,z:10,id:6,previousId:4}));
+  const rejectedReuse=await reusedIdError;
+  assert.equal(rejectedReuse.currentId,4);
+  assert.equal(rejectedReuse.revision,2);
 
   await new Promise(resolve => setTimeout(resolve, 25));
   const errorA = waitMessage(a, 'block:error');
@@ -110,6 +183,13 @@ test('server replicates block changes and includes them in the next join snapsho
   const snapshot = await welcomeC;
   const index = 10 + 10 * 16 + 20 * 256;
   assert.equal(snapshot.world.changes['0,0'][index], 3);
+  const telemetryResponse=await fetch(`http://127.0.0.1:${port}/metrics`);
+  assert.equal(telemetryResponse.status,200);
+  const telemetry=await telemetryResponse.json();
+  assert.ok(telemetry.players>=3);
+  assert.ok(telemetry.websocket.inMessages>=3);
+  assert.ok(telemetry.websocket.outJsonBytes>0);
+  assert.ok(telemetry.memoryBytes.rss>0);
 
   const playerState = {
     player:{
@@ -117,11 +197,20 @@ test('server replicates block changes and includes them in the next join snapsho
       saturation:4,xp:12,
       inventory:{slots:Array(36).fill(null),armor:Array(4).fill(null),selected:0}
     },
-    time:.72,elapsed:1800
+    time:.72,elapsed:1800,achievements:{blocksMined_1:123456789}
   };
   const savedAck=waitMessage(a,'player:saved');
   a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:playerState}));
   await savedAck;
+  const badAchievement=waitMessage(a,'player:error');
+  a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:{...playerState,achievements:{blocksMined_1:'not-a-time'}}}));
+  assert.match((await badAchievement).message,/Некорректные данные/);
+  const rejectedSave=waitMessage(a,'player:error');
+  a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:{...playerState,player:{...playerState.player,pos:[0,999,0]}}}));
+  assert.match((await rejectedSave).message,/Некорректные данные/);
+  const positionMismatch=waitMessage(a,'player:error');
+  a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:{...playerState,player:{...playerState.player,pos:[1000,20,10]}}}));
+  assert.match((await positionMismatch).message,/Некорректные данные/);
   const closed=new Promise(resolve=>a.once('close',resolve));
   a.close();
   await closed;
@@ -130,5 +219,6 @@ test('server replicates block changes and includes them in the next join snapsho
   reconnect.send(JSON.stringify({type:'join',name:'A again',playerId:'stable-profile-0001',room:room.id}));
   const rejoined=await restored;
   assert.deepEqual(rejoined.playerState,playerState);
+  assert.equal(rejoined.world.revision,2);
   b.close(); c.close(); reconnect.close();
 });
