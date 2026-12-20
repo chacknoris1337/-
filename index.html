@@ -15064,7 +15064,7 @@ console.info(
 <script>
 (()=>{
  const panel=document.getElementById('vcForm'), status=document.getElementById('vcStatus');
- let socket=null, self='', peers=new Map(), lastSent=0, lastPlayerSave=0;
+ let socket=null, self='', peers=new Map(), peerStates=new Map(), worldReady=false, lastSent=0, lastPlayerSave=0, lastFrame=performance.now();
  function loadPlayerId(){
    try{
      let id=localStorage.getItem('VoxelCraftPlayerId');
@@ -15086,26 +15086,27 @@ console.info(
    if(typeof game==="undefined"||!game.scene)return;
    let body=new THREE.Mesh(new THREE.BoxGeometry(.65,1.7,.4),new THREE.MeshLambertMaterial({color:0x54c9c3}));
    body.position.set(p.x,p.y+.85,p.z); body.userData.playerName=p.name;
+   body.userData.targetPosition=new THREE.Vector3(p.x,p.y+.85,p.z);body.userData.targetYaw=p.yaw||0;
    game.scene.add(body); peers.set(p.id,body);
  }
- function update(p){let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.position.set(p.x,p.y+.85,p.z);m.rotation.y=p.yaw||0}}
- function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id)}
+ function update(p){peerStates.set(p.id,p);if(!worldReady)return;let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.userData.targetPosition.set(p.x,p.y+.85,p.z);m.userData.targetYaw=p.yaw||0}}
+ function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id);peerStates.delete(id)}
  document.getElementById('vcConnect').onclick=()=>{
    if(socket&&socket.readyState<2)return;
    const proto=location.protocol==='https:'?'wss:':'ws:';
    socket=new WebSocket(`${proto}//${location.host}/ws`);
    say('Подключение…');
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',playerId,name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
-   socket.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
+   socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}
      if(m.type==='error'){say(m.message);socket.close();return}
-     if(m.type==='welcome'){self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),multiplayer:true})}else say('Сервер не передал данные мира')}
+     if(m.type==='welcome'){worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
      if(m.type==='block:error'||m.type==='position:error'||m.type==='player:error')say(m.message);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
-   socket.onclose=()=>{say('Отключено');document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove)};
+   socket.onclose=()=>{worldReady=false;say('Отключено');document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear()};
    socket.onerror=()=>say('Ошибка соединения — проверьте адрес Render');
  };
  document.getElementById('vcDisconnect').onclick=()=>socket?.close();
@@ -15113,8 +15114,7 @@ console.info(
    if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
    socket.send(JSON.stringify({type:'player:save',playerId,state:{player:game.player.save(),time:game.time,elapsed:game.elapsed}}));
  }
- function tick(){requestAnimationFrame(tick);if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
-   const now=performance.now();
+ function tick(){requestAnimationFrame(tick);const now=performance.now(),dt=Math.min(.1,Math.max(0,(now-lastFrame)/1000));lastFrame=now;if(worldReady){const alpha=1-Math.exp(-dt*14);peers.forEach(body=>{const target=body.userData.targetPosition;if(target)body.position.lerp(target,alpha);const current=body.rotation.y||0,diff=Math.atan2(Math.sin((body.userData.targetYaw||0)-current),Math.cos((body.userData.targetYaw||0)-current));body.rotation.y=current+diff*alpha})}if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
    if(game.state==='play'&&now-lastSent>=80){
      lastSent=now;const p=game.player.pos;
      socket.send(JSON.stringify({type:'position',x:p.x,y:p.y,z:p.z,yaw:game.player.yaw}));
