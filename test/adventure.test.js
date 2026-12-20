@@ -182,6 +182,19 @@ test('NPC identity is deterministic and barter requires payment and stock', () =
   assert.equal(inventoryState[58], 2, 'trade must not mint rewards without input');
 });
 
+test('villager errands consume inputs once and grant rewards only on completion', () => {
+  const { api, inventoryState } = loadAdventure();
+  const state = api.classes.SaveMigrationManager.create();
+  const manager = new api.classes.VillageNPCManager({ data: {} }, { state, nearest: () => [] });
+  const record = manager.makeData({ id: 'quest-village', x: 0, y: 60, z: 0, rotation: 0 }, 0);
+  inventoryState[64] = 4;
+  assert.equal(manager.completeQuest(record), true);
+  assert.equal(inventoryState[64], 0);
+  assert.equal(inventoryState[58], 3);
+  assert.equal(manager.completeQuest(record), false, 'a completed task cannot grant rewards twice');
+  assert.equal(inventoryState[58], 3);
+});
+
 test('villager pathfinding routes around a blocked cell without loading more chunks', () => {
   const { api } = loadAdventure();
   const world = {

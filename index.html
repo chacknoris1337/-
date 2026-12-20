@@ -10788,6 +10788,8 @@ class SaveMigrationManager{
 
             cryptCleared:{},
 
+            quests:{},
+
             statistics:{},
 
             achievements:{},
@@ -10843,6 +10845,7 @@ class SaveMigrationManager{
         }
         if(!state.achievements||typeof state.achievements!=="object"||Array.isArray(state.achievements))state.achievements={};
         if(!state.cryptCleared||typeof state.cryptCleared!=="object"||Array.isArray(state.cryptCleared))state.cryptCleared={};
+        if(!state.quests||typeof state.quests!=="object"||Array.isArray(state.quests))state.quests={};
 
         if(isLegacy && data.changes){
 
@@ -14383,6 +14386,39 @@ class VillageNPCManager{
         return false;
     }
 
+    questFor(record){
+        const tasks={
+            "Фермер":[64,4,58,3,"Принесите зерно для общинной пекарни"],
+            "Кузнец":[52,4,88,1,"Соберите железо для ремонта стражевого оружия"],
+            "Пекарь":[64,6,58,4,"Подготовьте зерно для дорожного провианта"],
+            "Торговец":[57,6,56,3,"Соберите ягоды для обменного каравана"],
+            "Шахтёр":[51,8,52,2,"Доставьте уголь из шахты"],
+            "Рыбак":[61,4,62,3,"Принесите улов к деревенскому столу"],
+            "Охотник":[59,4,60,4,"Принесите мясо для вечернего запаса"],
+            "Библиотекарь":[104,1,55,1,"Найдите книжные полки для архива"],
+            "Алхимик":[34,5,57,8,"Соберите кактус для опытов"],
+            "Строитель":[4,12,44,12,"Доставьте камень для ремонта дороги"],
+            "Картограф":[53,2,42,2,"Принесите золото для фонарей на тракте"],
+            "Стражник":[52,4,88,1,"Соберите железо для гарнизона"]
+        };
+        const [cost,costN,reward,rewardN,description]=tasks[record.profession]||tasks["Торговец"];
+        return {id:record.id,cost,costN,reward,rewardN,description,completed:Boolean(this.state.quests[record.id]?.completed)};
+    }
+
+    completeQuest(record){
+        if(this.online())return false;
+        const quest=this.questFor(record),inventory=game.player.inventory;
+        if(quest.completed||inventory.count(quest.cost)<quest.costN||!this.canFit(inventory,quest.reward,quest.rewardN))return false;
+        const backup=JSON.parse(JSON.stringify(inventory.slots));
+        if(!inventory.remove(quest.cost,quest.costN)||inventory.add(quest.reward,quest.rewardN)){
+            inventory.slots=backup;
+            return false;
+        }
+        this.state.quests[record.id]={completed:true,completedAt:Date.now()};
+        record.level=Math.min(5,(record.level||1)+1);
+        return true;
+    }
+
     openTrade(npc){
         if(this.online()){
             game.ui.toast("Торговля в сетевой игре появится после серверной синхронизации инвентарей.");
@@ -14391,7 +14427,7 @@ class VillageNPCManager{
         const record=npc.record;
         const offers=this.offersFor(record);
         game.ui.release("trade");
-        game.ui.show(`<h2>Торговля · ${escapeText(record.name)}</h2><p class="small">${escapeText(record.profession)} · уровень ${record.level} · обмен предметами</p><div id="vcTradeRows"></div><button id="vcTradeClose">Закрыть</button>`);
+        game.ui.show(`<h2>Торговля · ${escapeText(record.name)}</h2><p class="small">${escapeText(record.profession)} · уровень ${record.level} · обмен предметами</p><div id="vcTradeRows"></div><hr><h3>Поручение жителя</h3><div id="vcVillagerQuest"></div><button id="vcTradeClose">Закрыть</button>`);
         const rows=$("vcTradeRows");
         offers.forEach((offer,i)=>{
             const input=game.reg.get(offer.cost),output=game.reg.get(offer.reward);
@@ -14402,6 +14438,18 @@ class VillageNPCManager{
             button.textContent=`${offer.label} — ${offer.costN} ${input?.name||"предмет"} → ${offer.rewardN} ${output?.name||"предмет"} · запас ${stock}`;
             rows.appendChild(button);
             game.ui.bind(button.id,()=>this.trade(npc,i));
+        });
+        const quest=this.questFor(record),questBox=$("vcVillagerQuest");
+        const need=game.reg.get(quest.cost),reward=game.reg.get(quest.reward);
+        const completed=quest.completed;
+        questBox.innerHTML=`<p>${escapeText(quest.description)}: ${quest.costN} ${escapeText(need?.name||"предмет")} → ${quest.rewardN} ${escapeText(reward?.name||"предмет")}</p><button id="vcQuestComplete" ${completed?"disabled":""}>${completed?"Поручение выполнено":"Сдать предметы"}</button>`;
+        const questButton=$("vcQuestComplete");
+        questButton.disabled=completed||game.player.inventory.count(quest.cost)<quest.costN||!this.canFit(game.player.inventory,quest.reward,quest.rewardN);
+        game.ui.bind("vcQuestComplete",()=>{
+            if(this.completeQuest(record)){
+                game.ui.toast("Поручение выполнено · уровень жителя повышен");
+                this.openTrade(npc);
+            }else game.ui.toast("Не хватает предметов или места в инвентаре.");
         });
         game.ui.bind("vcTradeClose",()=>game.ui.resume());
     }
