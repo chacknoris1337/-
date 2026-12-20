@@ -245,6 +245,16 @@ async function onMessage(ws, raw) {
     for (const [other] of roomPeers(roomId,ws)) send(other, { type:'joined', player:peer });
     return;
   }
+  if(msg.type==='chat'&&clients.has(ws)){
+    const peer=clients.get(ws),now=Date.now();
+    if(now-(peer.lastChatAt||0)<700)return;
+    const text=typeof msg.text==='string'?msg.text.replace(/[\u0000-\u001f\u007f]/g,'').trim().slice(0,180):'';
+    if(!text)return;
+    peer.lastChatAt=now;
+    const packet={type:'chat',player:peer.id,name:peer.name,text};
+    for(const [recipient] of roomPeers(peer.room))send(recipient,packet);
+    return;
+  }
   if (msg.type === 'position' && clients.has(ws)) {
     const peer = clients.get(ws);
     if (![msg.x,msg.y,msg.z,msg.yaw].every(Number.isFinite)) return;

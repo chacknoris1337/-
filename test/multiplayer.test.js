@@ -89,6 +89,11 @@ test('server replicates block changes and includes them in the next join snapsho
   const welcomeB = waitMessage(b, 'welcome');
   b.send(JSON.stringify({ type: 'join', name: 'B', playerId: 'stable-profile-0002', room: room.id }));
   await welcomeB;
+  const chatB=waitMessage(b,'chat');
+  a.send(JSON.stringify({type:'chat',text:' Привет <друзья> '}));
+  const chatMessage=await chatB;
+  assert.equal(chatMessage.text,'Привет <друзья>');
+  assert.equal(chatMessage.name,'A');
 
   const positionB = waitMessage(b, 'position');
   a.send(JSON.stringify({ type: 'position', x: 10, y: 20, z: 10, yaw: 0 }));

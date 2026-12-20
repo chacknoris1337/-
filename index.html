@@ -7554,6 +7554,8 @@ class UIManager{
 
   this.search="";
 
+  this.recipeSearch="";
+
   this.split=false;
 
   this.quick=false;
@@ -8863,6 +8865,7 @@ class UIManager{
     <div class="label">
      Рецепты
     </div>
+    <input id="recipeSearch" maxlength="40" placeholder="Поиск рецепта…" value="${escapeText(this.recipeSearch)}">
 
     ${context!=="bench"
      ?`<p class="small">
@@ -8870,6 +8873,12 @@ class UIManager{
       </p>`
      :""}
    `;
+   const recipeSearch=$("recipeSearch");
+   recipeSearch.oninput=()=>{
+    this.recipeSearch=recipeSearch.value;
+    const query=this.recipeSearch.toLocaleLowerCase();
+    $("book").querySelectorAll(".recipeCard").forEach(card=>card.hidden=!card.dataset.search.includes(query));
+   };
 
    for(const recipe of recipes){
 
@@ -8903,12 +8912,16 @@ class UIManager{
      game.crafting.craft(recipe);
     };
 
-    $("book").appendChild(button);
+    const card=document.createElement("div");
+    card.className="recipeCard";
+    card.dataset.search=(game.reg.get(recipe.out).name+" "+need).toLocaleLowerCase();
+    card.appendChild(button);
     const bulk=document.createElement("button");
     bulk.textContent="Создать максимум";
     bulk.disabled=!game.crafting.can(recipe);
     bulk.onclick=()=>game.crafting.craft(recipe,99);
-    $("book").appendChild(bulk);
+    card.appendChild(bulk);
+    $("book").appendChild(card);
    }
   }
 
@@ -15060,7 +15073,7 @@ console.info(
 <style>
 #vcMulti{position:fixed;left:12px;top:12px;right:auto;z-index:10000;background:#173536ee;border:2px solid #8aa98b;padding:8px;color:#fff;font:14px Consolas,monospace;max-width:270px}#vcMulti button,#vcMulti input{padding:6px;min-height:32px;margin:2px}#vcMulti .vcrow{display:flex;gap:3px}#vcStatus{font-size:12px;margin-top:4px;color:#d5e8ae}.vcrooms{max-height:150px;overflow:auto;border-top:1px solid #8aa98b;margin:5px 0}.vcroomitem{display:block;width:100%;text-align:left;background:#284c43;margin:3px 0;padding:6px!important;font-size:12px}.vcroomitem span{float:right;color:#d5e8ae}
 </style>
-<div id="vcMulti"><button id="vcMultiToggle">🌐 Мультиплеер</button><div id="vcForm" hidden><div class="vcrow"><input id="vcName" maxlength="20" placeholder="Ваше имя" value="Игрок"></div><div class="vcrow"><input id="vcServerName" maxlength="32" placeholder="Название вашего мира"><button id="vcCreate">Создать сервер</button></div><button id="vcRefresh">Обновить список</button><div id="vcRooms" class="vcrooms">Загрузка списка…</div><div class="vcrow"><input id="vcRoom" maxlength="6" placeholder="Код сервера"></div><button id="vcConnect">Подключиться</button><button id="vcDisconnect" hidden>Выйти</button><div id="vcStatus">Не подключено</div></div></div>
+<div id="vcMulti"><button id="vcMultiToggle">🌐 Мультиплеер</button><div id="vcForm" hidden><div class="vcrow"><input id="vcName" maxlength="20" placeholder="Ваше имя" value="Игрок"></div><div class="vcrow"><input id="vcServerName" maxlength="32" placeholder="Название вашего мира"><button id="vcCreate">Создать сервер</button></div><button id="vcRefresh">Обновить список</button><div id="vcRooms" class="vcrooms">Загрузка списка…</div><div class="vcrow"><input id="vcRoom" maxlength="6" placeholder="Код сервера"></div><button id="vcConnect">Подключиться</button><button id="vcDisconnect" hidden>Выйти</button><div id="vcStatus">Не подключено</div><div id="vcChatLog" aria-live="polite" style="max-height:130px;overflow:auto;font-size:12px;margin-top:5px"></div><div class="vcrow"><input id="vcChatInput" maxlength="180" placeholder="Сообщение чата"><button id="vcChatSend" type="button">Отправить</button></div></div></div>
 <script>
 (()=>{
  const panel=document.getElementById('vcForm'), status=document.getElementById('vcStatus');
@@ -15077,6 +15090,11 @@ console.info(
  }
  const playerId=loadPlayerId();
  const say=t=>status.textContent=t;
+ const chatLog=document.getElementById('vcChatLog'),chatInput=document.getElementById('vcChatInput');
+ function addChat(name,text){const row=document.createElement('div');row.textContent=name+': '+text;chatLog.appendChild(row);while(chatLog.children.length>60)chatLog.firstChild.remove();chatLog.scrollTop=chatLog.scrollHeight}
+ function sendChat(){const text=chatInput.value.trim();if(!text||!socket||socket.readyState!==1)return;say('');socket.send(JSON.stringify({type:'chat',text}));chatInput.value=''}
+ document.getElementById('vcChatSend').onclick=sendChat;
+ chatInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendChat()}});
  const roomsBox=document.getElementById('vcRooms');
  async function refreshRooms(){roomsBox.textContent='Загрузка списка…';try{const r=await fetch('/api/rooms');const data=await r.json();roomsBox.replaceChildren();if(!data.rooms.length){roomsBox.textContent='Пока нет серверов. Создайте свой!';return}for(const room of data.rooms){const b=document.createElement('button');b.className='vcroomitem';b.textContent=room.name+' · '+room.id;const count=document.createElement('span');count.textContent='Игроков: '+room.players;b.appendChild(count);b.onclick=()=>{document.getElementById('vcRoom').value=room.id;say('Выбран сервер: '+room.name)};roomsBox.appendChild(b)}}catch{roomsBox.textContent='Не удалось загрузить список серверов'}}
  document.getElementById('vcMultiToggle').onclick=()=>{panel.hidden=!panel.hidden;if(!panel.hidden)refreshRooms()};
@@ -15101,6 +15119,7 @@ console.info(
      if(m.type==='error'){say(m.message);socket.close();return}
      if(m.type==='welcome'){worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
+     if(m.type==='chat')addChat(m.name||'Игрок',m.text||'');
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
      if(m.type==='block:error'||m.type==='position:error'||m.type==='player:error')say(m.message);
