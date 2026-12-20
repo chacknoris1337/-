@@ -15546,7 +15546,7 @@ console.info(
    say('Подключение…');
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',playerId,name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}
-     if(m.type==='error'){manualDisconnect=true;clearTimeout(reconnectTimer);say(m.message);socket.close();return}
+     if(m.type==='error'){manualDisconnect=/Такого мира нет/.test(m.message||'');clearTimeout(reconnectTimer);say(m.message);socket.close();return}
      if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();queuedBlockUpdates.clear();pingNonce='';worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;for(const update of queuedBlockUpdates.values())network.applyRemote(update);queuedBlockUpdates.clear();peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='net:pong'&&m.nonce===pingNonce){const sample=performance.now()-pingSentAt;if(Number.isFinite(sample)){pingJitter=pingMs===null?0:pingJitter*.75+Math.abs(sample-pingMs)*.25;pingMs=sample}pingNonce=''}
@@ -15559,7 +15559,7 @@ console.info(
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
    socket.onclose=()=>{worldReady=false;pingNonce='';playerList.hidden=true;document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear();if(!manualDisconnect&&document.getElementById('vcRoom').value.trim()){const delay=Math.min(30000,1000*2**Math.min(reconnectAttempts,5));reconnectAttempts++;say(`Соединение потеряно · повтор через ${Math.ceil(delay/1000)} с`);clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>document.getElementById('vcConnect').click(),delay)}else say('Отключено')};
-   socket.onerror=()=>say('Ошибка соединения — проверьте адрес Render');
+   socket.onerror=()=>{say('Ошибка соединения — повторное подключение…');try{socket?.close()}catch(error){console.warn('WebSocket close after connection error failed:',error)}};
  };
  document.getElementById('vcDisconnect').onclick=()=>{manualDisconnect=true;clearTimeout(reconnectTimer);reconnectAttempts=0;socket?.close()};
  function savePlayer(){
