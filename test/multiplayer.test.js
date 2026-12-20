@@ -145,6 +145,21 @@ test('server replicates block changes and includes them in the next join snapsho
   const movedA=waitMessage(a,'position');
   b.send(JSON.stringify({type:'position',x:11,y:20,z:10,yaw:0}));
   await movedA;
+  const itemSpawnA=waitMessage(a,'item:spawn'),itemSpawnB=waitMessage(b,'item:spawn');
+  a.send(JSON.stringify({type:'item:drop',clientToken:'drop-test-token-0001',stack:{id:2,n:1},pos:{x:10,y:20,z:10}}));
+  const [spawnedItemA,spawnedItemB]=await Promise.all([itemSpawnA,itemSpawnB]);
+  assert.equal(spawnedItemA.id,spawnedItemB.id);
+  assert.equal(spawnedItemA.stack.id,2);
+  const movedItemB=waitMessage(b,'item:move');
+  a.send(JSON.stringify({type:'item:move',id:spawnedItemA.id,pos:{x:10.3,y:20,z:10}}));
+  assert.equal((await movedItemB).pos.x,10.3);
+  const pickupGrant=waitMessage(b,'item:pickup:grant'),removedItemA=waitMessage(a,'item:remove');
+  b.send(JSON.stringify({type:'item:pickup',id:spawnedItemB.id}));
+  assert.equal((await pickupGrant).stack.n,1);
+  assert.equal((await removedItemA).id,spawnedItemA.id);
+  const duplicatePickup=waitMessage(a,'item:pickup:error');
+  a.send(JSON.stringify({type:'item:pickup',id:spawnedItemA.id}));
+  assert.match((await duplicatePickup).message,/уже подобран/);
   const chestKey='11,20,10',chestSlots=Array(27).fill(null);chestSlots[0]={id:1,n:4};
   const openedA=waitMessage(a,'container:state');
   a.send(JSON.stringify({type:'container:open',key:chestKey,slots:chestSlots}));
@@ -171,6 +186,9 @@ test('server replicates block changes and includes them in the next join snapsho
   assert.equal(raceReplica.revision,2);
   assert.equal(raceRejected.currentId,4);
   assert.equal(raceRejected.revision,2);
+  const retainedDrop=waitMessage(a,'item:spawn');
+  a.send(JSON.stringify({type:'item:drop',clientToken:'drop-test-token-0002',stack:{id:3,n:2},pos:{x:10,y:20,z:10}}));
+  const retainedItem=await retainedDrop;
   const late=await openSocket(port);sockets.push(late);
   const lateWelcome=waitMessage(late,'welcome');
   late.send(JSON.stringify({type:'join',name:'late',playerId:'stable-profile-0004',room:room.id}));
@@ -180,6 +198,7 @@ test('server replicates block changes and includes them in the next join snapsho
   assert.equal(lateSnapshot.world.revision,2);
   assert.equal(lateSnapshot.world.containers[chestKey].revision,1);
   assert.equal(lateSnapshot.world.containers[chestKey].slots[0],null);
+  assert.ok(lateSnapshot.world.items.some(item=>item.id===retainedItem.id&&item.stack.n===2));
   await new Promise(resolve=>setTimeout(resolve,25));
   const noopAck=waitMessage(a,'block:update');
   a.send(JSON.stringify({type:'block:update',actionId:'block-noop-00001',x:11,y:20,z:10,id:4,previousId:4}));
@@ -189,7 +208,6 @@ test('server replicates block changes and includes them in the next join snapsho
   const rejectedReuse=await reusedIdError;
   assert.equal(rejectedReuse.currentId,4);
   assert.equal(rejectedReuse.revision,2);
-
   await new Promise(resolve => setTimeout(resolve, 25));
   const errorA = waitMessage(a, 'block:error');
   a.send(JSON.stringify({ type: 'block:update', x: 50, y: 20, z: 10, id: 4 }));

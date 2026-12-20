@@ -33,7 +33,7 @@ function json(res, code, data) {
 }
 function makeRoom({ id, name, seed, generatorVersion=3, revision=0, createdAt=Date.now(), changes={}, changesLoaded=true }) {
   const world = { version:1, id, name, seed:String(seed), generatorVersion, revision, mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
-  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editPromise:Promise.resolve(), revision, editKeys:new Set(), playerStates:new Map(), containers:new Map(), pendingPlayers:new Set(), world };
+  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editPromise:Promise.resolve(), revision, editKeys:new Set(), playerStates:new Map(), containers:new Map(), items:new Map(), pendingPlayers:new Set(), world };
 }
 
 async function initPersistence() {
@@ -89,6 +89,13 @@ async function initPersistence() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (room_id, container_key)
     );
+    CREATE TABLE IF NOT EXISTS voxelcraft_items (
+      room_id VARCHAR(24) NOT NULL REFERENCES voxelcraft_rooms(id) ON DELETE CASCADE,
+      item_id VARCHAR(64) NOT NULL,
+      item_data JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (room_id,item_id)
+    );
   `);
   await pool.query(`UPDATE voxelcraft_rooms AS room SET world_revision=stats.edit_count FROM (SELECT room_id,COUNT(*)::bigint AS edit_count FROM voxelcraft_block_changes GROUP BY room_id) AS stats WHERE room.id=stats.room_id AND room.world_revision=0`);
   const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type, world_time, world_elapsed, generator_version, world_revision FROM voxelcraft_rooms ORDER BY created_at');
@@ -103,6 +110,8 @@ async function initPersistence() {
   }
   const containerRows=await pool.query('SELECT room_id,container_key,revision,slots FROM voxelcraft_containers');
   for(const row of containerRows.rows){const room=rooms.get(row.room_id);if(room)room.containers.set(row.container_key,{revision:Number(row.revision)||0,slots:row.slots})}
+  const itemRows=await pool.query('SELECT room_id,item_data FROM voxelcraft_items');
+  for(const row of itemRows.rows){const room=rooms.get(row.room_id);if(room&&validWorldItem(row.item_data))room.items.set(row.item_data.id,row.item_data)}
   const edits = await pool.query('SELECT COUNT(*)::bigint AS count FROM voxelcraft_block_changes');
   totalStoredEdits = Number(edits.rows[0].count);
   console.log(`PostgreSQL persistence enabled; restored ${rooms.size} rooms and ${totalStoredEdits} edits.`);
@@ -374,6 +383,48 @@ async function updateContainer(ws,msg){
   const packet={type:'container:update',key:msg.key,revision:next.revision,slots:next.slots,actionId:msg.actionId,player:peer.id};
   for(const [recipient] of roomPeers(peer.room))send(recipient,packet);
 }
+function validItemStack(stack){return !!stack&&Number.isInteger(stack.id)&&stack.id>0&&stack.id<=MAX_BLOCK_ID&&Number.isInteger(stack.n)&&stack.n>0&&stack.n<=64&&(stack.dur===undefined||Number.isFinite(stack.dur)&&stack.dur>=0&&stack.dur<=100000)}
+function validWorldItem(item){return !!item&&typeof item.id==='string'&&/^[a-zA-Z0-9_-]{8,64}$/.test(item.id)&&validItemStack(item.stack)&&item.pos&&[item.pos.x,item.pos.y,item.pos.z].every(Number.isFinite)&&Math.abs(item.pos.x)<=100000&&item.pos.y>=0&&item.pos.y<128&&Math.abs(item.pos.z)<=100000&&Number.isFinite(item.createdAt)}
+async function saveWorldItem(room,item){if(pool)await pool.query('INSERT INTO voxelcraft_items(room_id,item_id,item_data,updated_at) VALUES($1,$2,$3::jsonb,NOW()) ON CONFLICT(room_id,item_id) DO UPDATE SET item_data=EXCLUDED.item_data,updated_at=NOW()',[room.id,item.id,JSON.stringify(item)])}
+async function deleteWorldItem(room,id){if(pool)await pool.query('DELETE FROM voxelcraft_items WHERE room_id=$1 AND item_id=$2',[room.id,id])}
+const itemExpiryTimer=setInterval(()=>{const now=Date.now();for(const room of rooms.values())for(const item of room.items.values())if(now-item.createdAt>=240000){room.items.delete(item.id);deleteWorldItem(room,item.id).catch(error=>console.error('Could not expire world item:',error.message));for(const [recipient] of roomPeers(room.id))send(recipient,{type:'item:remove',id:item.id})}},30000);
+itemExpiryTimer.unref();
+function itemPacket(type,item,extra={}){return {type,...item,...extra}}
+async function handleItemDrop(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),stack=msg.stack,pos=msg.pos;
+  if(!validItemStack(stack)||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||Math.abs(pos.x)>100000||pos.y<0||pos.y>=128||Math.abs(pos.z)>100000||Math.hypot(pos.x-peer.x,pos.y-peer.y,pos.z-peer.z)>8||typeof msg.clientToken!=='string'||!/^[a-zA-Z0-9_-]{8,80}$/.test(msg.clientToken))return send(ws,{type:'item:error',clientToken:msg.clientToken,message:'Некорректное создание предмета'});
+  if(room.items.size>=160)return send(ws,{type:'item:error',clientToken:msg.clientToken,message:'Достигнут лимит предметов в мире'});
+  const now=Date.now(),elapsed=Math.max(0,(now-(peer.itemDropBucketAt||now))/1000);peer.itemDropTokens=Math.min(30,(peer.itemDropTokens??30)+elapsed*10);peer.itemDropBucketAt=now;
+  if(peer.itemDropTokens<1)return send(ws,{type:'item:error',clientToken:msg.clientToken,message:'Слишком частое создание предметов'});peer.itemDropTokens--;
+  const id=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+  const item={id,clientToken:msg.clientToken,owner:peer.id,ownerPlayerId:peer.playerId,stack:{...stack},pos:{x:pos.x,y:pos.y,z:pos.z},createdAt:now};
+  await saveWorldItem(room,item);room.items.set(id,item);
+  for(const [recipient] of roomPeers(peer.room))send(recipient,itemPacket('item:spawn',item));
+}
+async function handleItemMove(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),item=room.items.get(msg.id),pos=msg.pos,now=Date.now();
+  if(!item||item.ownerPlayerId!==peer.playerId||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||Math.abs(pos.x)>100000||pos.y<0||pos.y>=128||Math.abs(pos.z)>100000)return;
+  if(now-(item.lastMoveAt||0)<100)return;
+  const dt=Math.min(1,Math.max(.05,(now-(item.lastMoveAt||item.createdAt))/1000));
+  if(Math.hypot(pos.x-item.pos.x,pos.y-item.pos.y,pos.z-item.pos.z)>30*dt+3||Math.hypot(pos.x-peer.x,pos.y-peer.y,pos.z-peer.z)>10)return;
+  item.pos={x:pos.x,y:pos.y,z:pos.z};item.lastMoveAt=now;
+  if(pool&&now-(item.lastPersistAt||item.createdAt)>=1000){await saveWorldItem(room,item);item.lastPersistAt=now}
+  for(const [recipient] of roomPeers(peer.room))send(recipient,itemPacket('item:move',item));
+}
+async function handleItemPickup(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),item=room.items.get(msg.id);
+  if(!item)return send(ws,{type:'item:pickup:error',id:msg.id,message:'Предмет уже подобран'});
+  if(Math.hypot(item.pos.x-peer.x,item.pos.y-peer.y,item.pos.z-peer.z)>2.5)return send(ws,{type:'item:pickup:error',id:msg.id,message:'Подойдите ближе к предмету'});
+  await deleteWorldItem(room,item.id);room.items.delete(item.id);
+  send(ws,{type:'item:pickup:grant',id:item.id,stack:item.stack});
+  for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'item:remove',id:item.id,player:peer.id});
+}
+async function handleItemDespawn(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),item=room.items.get(msg.id);
+  if(!item||item.ownerPlayerId!==peer.playerId||Date.now()-item.createdAt<240000)return;
+  await deleteWorldItem(room,item.id);room.items.delete(item.id);
+  for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'item:remove',id:item.id});
+}
 async function onMessage(ws, raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
@@ -408,9 +459,18 @@ async function onMessage(ws, raw) {
     const savedPos=playerState?.player?.pos;
     const peer = { id:Math.random().toString(36).slice(2,10), playerId, room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:savedPos?.[0]||0, y:savedPos?.[1]||0, z:savedPos?.[2]||0, yaw:playerState?.player?.yaw||0, actionResults:new Map() };
     clients.set(ws, peer);
-    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes, containers:Object.fromEntries([...room.containers].map(([key,state])=>[key,{revision:state.revision,slots:state.slots}])) }, players:roomPeers(roomId,ws).map(([,p]) => p) });
+    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes, containers:Object.fromEntries([...room.containers].map(([key,state])=>[key,{revision:state.revision,slots:state.slots}])), items:[...room.items.values()] }, players:roomPeers(roomId,ws).map(([,p]) => p) });
     for (const [other] of roomPeers(roomId,ws)) send(other, { type:'joined', player:peer });
     return;
+  }
+  if(['item:drop','item:move','item:pickup','item:despawn'].includes(msg.type)&&clients.has(ws)){
+    const room=rooms.get(clients.get(ws).room);
+    return queueRoomState(room,()=>clients.has(ws)?({
+      'item:drop':()=>handleItemDrop(ws,msg),
+      'item:move':()=>handleItemMove(ws,msg),
+      'item:pickup':()=>handleItemPickup(ws,msg),
+      'item:despawn':()=>handleItemDespawn(ws,msg)
+    })[msg.type]():undefined);
   }
   if((msg.type==='container:open'||msg.type==='container:update')&&clients.has(ws)){
     const room=rooms.get(clients.get(ws).room);
