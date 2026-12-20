@@ -15491,7 +15491,7 @@ console.info(
 (()=>{
  const panel=document.getElementById('vcForm'), status=document.getElementById('vcStatus');
  const playerList=document.createElement('div');playerList.id='vcPlayerList';playerList.hidden=true;document.body.appendChild(playerList);
- let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastPing=0, pingNonce='', pingSentAt=0, pingMs=null, pingJitter=0, lastFrame=performance.now();
+ let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), queuedBlockUpdates=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastPing=0, pingNonce='', pingSentAt=0, pingMs=null, pingJitter=0, lastFrame=performance.now();
  function loadPlayerId(){
    try{
      let id=localStorage.getItem('VoxelCraftPlayerId');
@@ -15547,7 +15547,7 @@ console.info(
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',playerId,name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}
      if(m.type==='error'){manualDisconnect=true;clearTimeout(reconnectTimer);say(m.message);socket.close();return}
-     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();pingNonce='';worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
+     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();queuedBlockUpdates.clear();pingNonce='';worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;for(const update of queuedBlockUpdates.values())network.applyRemote(update);queuedBlockUpdates.clear();peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='net:pong'&&m.nonce===pingNonce){const sample=performance.now()-pingSentAt;if(Number.isFinite(sample)){pingJitter=pingMs===null?0:pingJitter*.75+Math.abs(sample-pingMs)*.25;pingMs=sample}pingNonce=''}
      if(m.type==='chat')addChat(m.name||'Игрок',m.text||'');
@@ -15593,10 +15593,10 @@ console.info(
      this.applyRemote({x:pending.x,y:pending.y,z:pending.z,id});
    },
    applyRemote(message){
-     if(typeof game==='undefined'||!game.world)return;
      if(message.actionId)pendingBlockActions.delete(message.actionId);
      const {x,y,z,id}=message;
      if(!Number.isInteger(x)||!Number.isInteger(y)||!Number.isInteger(z)||!Number.isInteger(id)||y<1||y>=128)return;
+     if(!worldReady||typeof game==='undefined'||!game.world){const key=`${x},${y},${z}`;queuedBlockUpdates.delete(key);queuedBlockUpdates.set(key,message);while(queuedBlockUpdates.size>2048)queuedBlockUpdates.delete(queuedBlockUpdates.keys().next().value);return}
      const world=game.world,cx=Math.floor(x/16),cz=Math.floor(z/16),chunkKey=cx+','+cz;
      const index=(x&15)+((z&15)<<4)+(y<<8);
      this.applyingRemote=true;
