@@ -225,6 +225,8 @@ async function onMessage(ws, raw) {
     const playerId=typeof msg.playerId==='string'&&/^[a-zA-Z0-9_-]{8,64}$/.test(msg.playerId)
       ?msg.playerId
       :Math.random().toString(36).slice(2,14);
+    if([...clients.values()].some(peer=>peer.room===roomId&&peer.playerId===playerId))
+      return send(ws,{type:'error',message:'Этот профиль уже подключён к миру'});
     let playerState;
     try { playerState=await loadPlayerState(room,playerId); }
     catch(error){

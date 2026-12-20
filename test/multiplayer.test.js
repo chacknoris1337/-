@@ -80,6 +80,10 @@ test('server replicates block changes and includes them in the next join snapsho
   const welcomeA = waitMessage(a, 'welcome');
   a.send(JSON.stringify({ type: 'join', name: 'A', playerId: 'stable-profile-0001', room: room.id }));
   await welcomeA;
+  const duplicate=await openSocket(port);sockets.push(duplicate);
+  const duplicateError=waitMessage(duplicate,'error');
+  duplicate.send(JSON.stringify({type:'join',name:'A tab',playerId:'stable-profile-0001',room:room.id}));
+  assert.match((await duplicateError).message,/уже подключён/);
   const b = await openSocket(port);
   sockets.push(b);
   const welcomeB = waitMessage(b, 'welcome');
