@@ -8,6 +8,8 @@ const MAX_ROOMS = 1000;
 const MAX_EDITS_PER_ROOM = 50000;
 const MAX_TOTAL_EDITS = 500000;
 const MAX_BLOCK_ID = 104;
+const MOB_HEALTH=[12,10,5,5,14,24,9,16,7,12];
+const MOB_DROPS=[[[59,2]],[[59,1],[33,1]],[[59,1]],[[59,1]],[[59,2]],[[4,1],[51,1]],[[51,1]],[[51,1],[55,1]],[[32,1]],[[37,2]]];
 const clients = new Map();
 const rooms = new Map();
 let pool = null;
@@ -33,7 +35,7 @@ function json(res, code, data) {
 }
 function makeRoom({ id, name, seed, generatorVersion=3, revision=0, createdAt=Date.now(), changes={}, changesLoaded=true }) {
   const world = { version:1, id, name, seed:String(seed), generatorVersion, revision, mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
-  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editPromise:Promise.resolve(), revision, editKeys:new Set(), playerStates:new Map(), pendingPlayers:new Set(), world };
+  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editPromise:Promise.resolve(), revision, editKeys:new Set(), playerStates:new Map(), containers:new Map(), items:new Map(), mobs:new Map(), mobHostPlayerId:null, pendingPlayers:new Set(), world };
 }
 
 async function initPersistence() {
@@ -81,6 +83,21 @@ async function initPersistence() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (room_id, player_id)
     );
+    CREATE TABLE IF NOT EXISTS voxelcraft_containers (
+      room_id VARCHAR(24) NOT NULL REFERENCES voxelcraft_rooms(id) ON DELETE CASCADE,
+      container_key VARCHAR(48) NOT NULL,
+      revision BIGINT NOT NULL DEFAULT 0,
+      slots JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (room_id, container_key)
+    );
+    CREATE TABLE IF NOT EXISTS voxelcraft_items (
+      room_id VARCHAR(24) NOT NULL REFERENCES voxelcraft_rooms(id) ON DELETE CASCADE,
+      item_id VARCHAR(64) NOT NULL,
+      item_data JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (room_id,item_id)
+    );
   `);
   await pool.query(`UPDATE voxelcraft_rooms AS room SET world_revision=stats.edit_count FROM (SELECT room_id,COUNT(*)::bigint AS edit_count FROM voxelcraft_block_changes GROUP BY room_id) AS stats WHERE room.id=stats.room_id AND room.world_revision=0`);
   const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type, world_time, world_elapsed, generator_version, world_revision FROM voxelcraft_rooms ORDER BY created_at');
@@ -93,6 +110,10 @@ async function initPersistence() {
     room.world.elapsed = Number(row.world_elapsed);
     rooms.set(room.id, room);
   }
+  const containerRows=await pool.query('SELECT room_id,container_key,revision,slots FROM voxelcraft_containers');
+  for(const row of containerRows.rows){const room=rooms.get(row.room_id);if(room)room.containers.set(row.container_key,{revision:Number(row.revision)||0,slots:row.slots})}
+  const itemRows=await pool.query('SELECT room_id,item_data FROM voxelcraft_items');
+  for(const row of itemRows.rows){const room=rooms.get(row.room_id);if(room&&validWorldItem(row.item_data))room.items.set(row.item_data.id,row.item_data)}
   const edits = await pool.query('SELECT COUNT(*)::bigint AS count FROM voxelcraft_block_changes');
   totalStoredEdits = Number(edits.rows[0].count);
   console.log(`PostgreSQL persistence enabled; restored ${rooms.size} rooms and ${totalStoredEdits} edits.`);
@@ -314,6 +335,133 @@ function queueBlockUpdate(ws,msg){
   return task;
 }
 
+function validContainerKey(key){
+  if(typeof key!=='string'||key.length>48)return null;
+  const match=/^(-?\d+),(-?\d+),(-?\d+)$/.exec(key);
+  if(!match)return null;
+  const [x,y,z]=match.slice(1).map(Number);
+  if(![x,y,z].every(Number.isSafeInteger)||Math.abs(x)>100000||y<1||y>=128||Math.abs(z)>100000)return null;
+  return {x,y,z};
+}
+function validContainerSlots(slots){
+  if(!Array.isArray(slots)||slots.length!==27)return false;
+  const valid=slots.every(stack=>stack===null||(stack&&Number.isInteger(stack.id)&&stack.id>0&&stack.id<=MAX_BLOCK_ID&&Number.isInteger(stack.n)&&stack.n>0&&stack.n<=64&&(stack.dur===undefined||Number.isFinite(stack.dur)&&stack.dur>=0&&stack.dur<=100000)));
+  return valid&&JSON.stringify(slots).length<=4096;
+}
+function queueRoomState(room,task){const pending=room.editPromise.then(task);room.editPromise=pending.catch(()=>{});return pending;}
+async function loadPersistentContainer(room,key){
+  if(!pool)return room.containers.get(key)||null;
+  const result=await pool.query('SELECT revision,slots FROM voxelcraft_containers WHERE room_id=$1 AND container_key=$2',[room.id,key]);
+  if(!result.rows[0])return null;
+  const state={revision:Number(result.rows[0].revision)||0,slots:result.rows[0].slots};room.containers.set(key,state);return state;
+}
+async function openContainer(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),pos=validContainerKey(msg.key);
+  if(!pos||Math.hypot(pos.x+.5-peer.x,pos.y+.5-peer.y,pos.z+.5-peer.z)>8)return send(ws,{type:'container:error',key:msg.key,message:'Контейнер вне досягаемости'});
+  let state=room.containers.get(msg.key)||await loadPersistentContainer(room,msg.key);
+  if(!state){
+    if(!validContainerSlots(msg.slots))return send(ws,{type:'container:error',key:msg.key,message:'Некорректное содержимое контейнера'});
+    state={revision:0,slots:msg.slots.map(stack=>stack?{...stack}:null)};
+    if(pool){
+      await pool.query('INSERT INTO voxelcraft_containers(room_id,container_key,revision,slots) VALUES($1,$2,0,$3::jsonb) ON CONFLICT(room_id,container_key) DO NOTHING',[room.id,msg.key,JSON.stringify(state.slots)]);
+      state=await loadPersistentContainer(room,msg.key)||state;
+    }
+    room.containers.set(msg.key,state);
+  }
+  send(ws,{type:'container:state',key:msg.key,revision:state.revision,slots:state.slots});
+}
+async function updateContainer(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),pos=validContainerKey(msg.key),current=room.containers.get(msg.key);
+  if(!pos||Math.hypot(pos.x+.5-peer.x,pos.y+.5-peer.y,pos.z+.5-peer.z)>8)return send(ws,{type:'container:error',key:msg.key,message:'Контейнер вне досягаемости'});
+  if(!current||!Number.isSafeInteger(msg.revision)||!validContainerSlots(msg.slots))return send(ws,{type:'container:error',key:msg.key,message:'Некорректное изменение контейнера'});
+  if(current.revision!==msg.revision)return send(ws,{type:'container:error',key:msg.key,revision:current.revision,slots:current.slots,message:'Содержимое контейнера уже изменилось'});
+  if(JSON.stringify(current.slots)===JSON.stringify(msg.slots))return send(ws,{type:'container:state',key:msg.key,revision:current.revision,slots:current.slots,actionId:msg.actionId});
+  const next={revision:current.revision+1,slots:msg.slots.map(stack=>stack?{...stack}:null)};
+  if(pool){
+    const result=await pool.query('UPDATE voxelcraft_containers SET revision=$3,slots=$4::jsonb,updated_at=NOW() WHERE room_id=$1 AND container_key=$2 AND revision=$5',[room.id,msg.key,next.revision,JSON.stringify(next.slots),current.revision]);
+    if(!result.rowCount){const latest=await loadPersistentContainer(room,msg.key);return send(ws,{type:'container:error',key:msg.key,revision:latest?.revision??current.revision,slots:latest?.slots??current.slots,message:'Контейнер изменён другим сервером'})}
+  }
+  room.containers.set(msg.key,next);
+  const packet={type:'container:update',key:msg.key,revision:next.revision,slots:next.slots,actionId:msg.actionId,player:peer.id};
+  for(const [recipient] of roomPeers(peer.room))send(recipient,packet);
+}
+function validItemStack(stack){return !!stack&&Number.isInteger(stack.id)&&stack.id>0&&stack.id<=MAX_BLOCK_ID&&Number.isInteger(stack.n)&&stack.n>0&&stack.n<=64&&(stack.dur===undefined||Number.isFinite(stack.dur)&&stack.dur>=0&&stack.dur<=100000)}
+function validWorldItem(item){return !!item&&typeof item.id==='string'&&/^[a-zA-Z0-9_-]{8,64}$/.test(item.id)&&validItemStack(item.stack)&&item.pos&&[item.pos.x,item.pos.y,item.pos.z].every(Number.isFinite)&&Math.abs(item.pos.x)<=100000&&item.pos.y>=0&&item.pos.y<128&&Math.abs(item.pos.z)<=100000&&Number.isFinite(item.createdAt)}
+async function saveWorldItem(room,item){if(pool)await pool.query('INSERT INTO voxelcraft_items(room_id,item_id,item_data,updated_at) VALUES($1,$2,$3::jsonb,NOW()) ON CONFLICT(room_id,item_id) DO UPDATE SET item_data=EXCLUDED.item_data,updated_at=NOW()',[room.id,item.id,JSON.stringify(item)])}
+async function deleteWorldItem(room,id){if(pool)await pool.query('DELETE FROM voxelcraft_items WHERE room_id=$1 AND item_id=$2',[room.id,id])}
+const itemExpiryTimer=setInterval(()=>{const now=Date.now();for(const room of rooms.values())for(const item of room.items.values())if(now-item.createdAt>=240000){room.items.delete(item.id);deleteWorldItem(room,item.id).catch(error=>console.error('Could not expire world item:',error.message));for(const [recipient] of roomPeers(room.id))send(recipient,{type:'item:remove',id:item.id})}},30000);
+itemExpiryTimer.unref();
+function itemPacket(type,item,extra={}){return {type,...item,...extra}}
+async function handleItemDrop(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),stack=msg.stack,pos=msg.pos;
+  if(!validItemStack(stack)||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||Math.abs(pos.x)>100000||pos.y<0||pos.y>=128||Math.abs(pos.z)>100000||Math.hypot(pos.x-peer.x,pos.y-peer.y,pos.z-peer.z)>8||typeof msg.clientToken!=='string'||!/^[a-zA-Z0-9_-]{8,80}$/.test(msg.clientToken))return send(ws,{type:'item:error',clientToken:msg.clientToken,message:'Некорректное создание предмета'});
+  if(room.items.size>=160)return send(ws,{type:'item:error',clientToken:msg.clientToken,message:'Достигнут лимит предметов в мире'});
+  const now=Date.now(),elapsed=Math.max(0,(now-(peer.itemDropBucketAt||now))/1000);peer.itemDropTokens=Math.min(30,(peer.itemDropTokens??30)+elapsed*10);peer.itemDropBucketAt=now;
+  if(peer.itemDropTokens<1)return send(ws,{type:'item:error',clientToken:msg.clientToken,message:'Слишком частое создание предметов'});peer.itemDropTokens--;
+  const id=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2);
+  const item={id,clientToken:msg.clientToken,owner:peer.id,ownerPlayerId:peer.playerId,stack:{...stack},pos:{x:pos.x,y:pos.y,z:pos.z},createdAt:now};
+  await saveWorldItem(room,item);room.items.set(id,item);
+  for(const [recipient] of roomPeers(peer.room))send(recipient,itemPacket('item:spawn',item));
+}
+async function handleItemMove(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),item=room.items.get(msg.id),pos=msg.pos,now=Date.now();
+  if(!item||item.ownerPlayerId!==peer.playerId||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||Math.abs(pos.x)>100000||pos.y<0||pos.y>=128||Math.abs(pos.z)>100000)return;
+  if(now-(item.lastMoveAt||0)<100)return;
+  const dt=Math.min(1,Math.max(.05,(now-(item.lastMoveAt||item.createdAt))/1000));
+  if(Math.hypot(pos.x-item.pos.x,pos.y-item.pos.y,pos.z-item.pos.z)>30*dt+3||Math.hypot(pos.x-peer.x,pos.y-peer.y,pos.z-peer.z)>10)return;
+  item.pos={x:pos.x,y:pos.y,z:pos.z};item.lastMoveAt=now;
+  if(pool&&now-(item.lastPersistAt||item.createdAt)>=1000){await saveWorldItem(room,item);item.lastPersistAt=now}
+  for(const [recipient] of roomPeers(peer.room))send(recipient,itemPacket('item:move',item));
+}
+async function handleItemPickup(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),item=room.items.get(msg.id);
+  if(!item)return send(ws,{type:'item:pickup:error',id:msg.id,message:'Предмет уже подобран'});
+  if(Math.hypot(item.pos.x-peer.x,item.pos.y-peer.y,item.pos.z-peer.z)>2.5)return send(ws,{type:'item:pickup:error',id:msg.id,message:'Подойдите ближе к предмету'});
+  await deleteWorldItem(room,item.id);room.items.delete(item.id);
+  send(ws,{type:'item:pickup:grant',id:item.id,stack:item.stack});
+  for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'item:remove',id:item.id,player:peer.id});
+}
+async function handleItemDespawn(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),item=room.items.get(msg.id);
+  if(!item||item.ownerPlayerId!==peer.playerId||Date.now()-item.createdAt<240000)return;
+  await deleteWorldItem(room,item.id);room.items.delete(item.id);
+  for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'item:remove',id:item.id});
+}
+async function handleMobSpawn(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),pos=msg.pos;
+  if(peer.playerId!==room.mobHostPlayerId||!Number.isInteger(msg.mobType)||msg.mobType<0||msg.mobType>=MOB_HEALTH.length||typeof msg.clientToken!=='string'||!/^[a-zA-Z0-9_-]{8,80}$/.test(msg.clientToken)||!pos||![pos.x,pos.y,pos.z].every(Number.isFinite)||Math.abs(pos.x)>100000||pos.y<0||pos.y>=128||Math.abs(pos.z)>100000||Math.hypot(pos.x-peer.x,pos.y-peer.y,pos.z-peer.z)>40||room.mobs.size>=32)return;
+  if([...room.mobs.values()].some(mob=>mob.clientToken===msg.clientToken))return;
+  const id=Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2),mob={id,clientToken:msg.clientToken,type:msg.mobType,pos:{x:pos.x,y:pos.y,z:pos.z},yaw:Number.isFinite(msg.yaw)?msg.yaw:0,health:MOB_HEALTH[msg.mobType],maxHealth:MOB_HEALTH[msg.mobType],spawnedAt:Date.now(),lastMovedAt:Date.now(),lastSeenHostAt:Date.now(),lastHits:{}};
+  room.mobs.set(id,mob);for(const [recipient] of roomPeers(peer.room))send(recipient,{id:mob.id,clientToken:mob.clientToken,mobType:mob.type,pos:mob.pos,yaw:mob.yaw,health:mob.health,maxHealth:mob.maxHealth,type:'mob:spawn'});
+}
+async function handleMobStates(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),now=Date.now();
+  if(peer.playerId!==room.mobHostPlayerId||!Array.isArray(msg.mobs)||msg.mobs.length>32)return;
+  const updates=[];
+  for(const state of msg.mobs){
+    const mob=room.mobs.get(state?.id),pos=state?.pos;
+    if(!mob||!pos||![pos.x,pos.y,pos.z,state.yaw].every(Number.isFinite)||Math.abs(pos.x)>100000||pos.y<0||pos.y>=128||Math.abs(pos.z)>100000)continue;
+    const dt=Math.min(1,Math.max(.05,(now-mob.lastMovedAt)/1000));
+    if(Math.hypot(pos.x-mob.pos.x,pos.y-mob.pos.y,pos.z-mob.pos.z)>18*dt+3)continue;
+    mob.pos={x:pos.x,y:pos.y,z:pos.z};mob.yaw=Math.max(-1000,Math.min(1000,state.yaw));mob.lastMovedAt=now;mob.lastSeenHostAt=now;
+    updates.push({id:mob.id,type:mob.type,pos:mob.pos,yaw:mob.yaw,health:mob.health,maxHealth:mob.maxHealth});
+  }
+  if(updates.length)for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'mob:states',mobs:updates});
+  for(const [id,mob] of room.mobs)if(now-(mob.lastSeenHostAt||mob.spawnedAt)>5000){room.mobs.delete(id);for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'mob:remove',id})}
+}
+async function handleMobDamage(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),mob=room.mobs.get(msg.id);
+  if(!mob||!Number.isFinite(msg.damage)||Math.hypot(mob.pos.x-peer.x,mob.pos.y-peer.y,mob.pos.z-peer.z)>4)return;
+  const now=Date.now(),last=mob.lastHits[peer.playerId]||0;if(now-last<350)return;mob.lastHits[peer.playerId]=now;
+  mob.health=Math.max(0,mob.health-Math.max(1,Math.min(8,msg.damage)));
+  if(mob.health>0){for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'mob:update',id:mob.id,health:mob.health,pos:mob.pos,yaw:mob.yaw,attacker:peer.id});return}
+  room.mobs.delete(mob.id);
+  for(const [itemId,count] of MOB_DROPS[mob.type]){
+    const item={id:Math.random().toString(36).slice(2)+Math.random().toString(36).slice(2),owner:peer.id,ownerPlayerId:peer.playerId,stack:{id:itemId,n:count},pos:{x:mob.pos.x,y:mob.pos.y+.5,z:mob.pos.z},createdAt:now};
+    await saveWorldItem(room,item);room.items.set(item.id,item);for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'item:spawn',...item});
+  }
+  for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'mob:dead',id:mob.id,typeId:mob.type,killer:peer.id,killerPlayerId:peer.playerId,pos:mob.pos,xp:mob.type>=5?4:1});
+}
 async function onMessage(ws, raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
@@ -326,6 +474,7 @@ async function onMessage(ws, raw) {
       :Math.random().toString(36).slice(2,14);
     if(room.pendingPlayers.has(playerId)||[...clients.values()].some(peer=>peer.room===roomId&&peer.playerId===playerId))
       return send(ws,{type:'error',message:'Этот профиль уже подключён к миру'});
+    if(!room.mobHostPlayerId||(!room.pendingPlayers.has(room.mobHostPlayerId)&&![...clients.values()].some(peer=>peer.room===roomId&&peer.playerId===room.mobHostPlayerId)))room.mobHostPlayerId=playerId;
     room.pendingPlayers.add(playerId);
     try { await loadRoomChanges(room); }
     catch (error) {
@@ -346,11 +495,33 @@ async function onMessage(ws, raw) {
     if(ws.readyState!==WebSocket.OPEN){room.pendingPlayers.delete(playerId);return;}
     room.pendingPlayers.delete(playerId);
     const savedPos=playerState?.player?.pos;
-    const peer = { id:Math.random().toString(36).slice(2,10), playerId, room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:savedPos?.[0]||0, y:savedPos?.[1]||0, z:savedPos?.[2]||0, yaw:playerState?.player?.yaw||0, actionResults:new Map() };
+    const peer = { id:Math.random().toString(36).slice(2,10), playerId, room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:savedPos?.[0]||0, y:savedPos?.[1]||0, z:savedPos?.[2]||0, yaw:playerState?.player?.yaw||0, mobHost:playerId===room.mobHostPlayerId, actionResults:new Map() };
     clients.set(ws, peer);
-    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes }, players:roomPeers(roomId,ws).map(([,p]) => p) });
+    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes, containers:Object.fromEntries([...room.containers].map(([key,state])=>[key,{revision:state.revision,slots:state.slots}])), items:[...room.items.values()], mobs:[...room.mobs.values()], mobHostPlayerId:room.mobHostPlayerId }, players:roomPeers(roomId,ws).map(([,p]) => p) });
     for (const [other] of roomPeers(roomId,ws)) send(other, { type:'joined', player:peer });
+    for (const [recipient] of roomPeers(roomId))send(recipient,{type:'mob:host',playerId:room.mobHostPlayerId});
     return;
+  }
+  if(['mob:spawn','mob:states','mob:damage'].includes(msg.type)&&clients.has(ws)){
+    const room=rooms.get(clients.get(ws).room);
+    return queueRoomState(room,()=>clients.has(ws)?({
+      'mob:spawn':()=>handleMobSpawn(ws,msg),
+      'mob:states':()=>handleMobStates(ws,msg),
+      'mob:damage':()=>handleMobDamage(ws,msg)
+    })[msg.type]():undefined);
+  }
+  if(['item:drop','item:move','item:pickup','item:despawn'].includes(msg.type)&&clients.has(ws)){
+    const room=rooms.get(clients.get(ws).room);
+    return queueRoomState(room,()=>clients.has(ws)?({
+      'item:drop':()=>handleItemDrop(ws,msg),
+      'item:move':()=>handleItemMove(ws,msg),
+      'item:pickup':()=>handleItemPickup(ws,msg),
+      'item:despawn':()=>handleItemDespawn(ws,msg)
+    })[msg.type]():undefined);
+  }
+  if((msg.type==='container:open'||msg.type==='container:update')&&clients.has(ws)){
+    const room=rooms.get(clients.get(ws).room);
+    return queueRoomState(room,()=>clients.has(ws)?(msg.type==='container:open'?openContainer(ws,msg):updateContainer(ws,msg)):undefined);
   }
   if(msg.type==='net:ping'&&clients.has(ws)){
     if(typeof msg.nonce!=='string'||msg.nonce.length>64)return;
@@ -417,6 +588,7 @@ wss.on('connection', ws => {
     const peer = clients.get(ws);
     if (peer) for (const [other] of roomPeers(peer.room,ws)) send(other,{type:'left',id:peer.id});
     clients.delete(ws);
+    if(peer){const room=rooms.get(peer.room);if(room?.mobHostPlayerId===peer.playerId){const successor=roomPeers(peer.room)[0]?.[1]||null;room.mobHostPlayerId=successor?.playerId||null;if(successor)successor.mobHost=true;for(const [recipient] of roomPeers(peer.room))send(recipient,{type:'mob:host',playerId:room.mobHostPlayerId})}}
   });
 });
 
