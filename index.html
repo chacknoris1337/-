@@ -10693,7 +10693,7 @@ class SaveMigrationManager{
 
         return {
             version:1,
-            generatorVersion:1,
+            generatorVersion:2,
 
             structures:{},
 
@@ -10736,6 +10736,15 @@ class SaveMigrationManager{
         }
 
         const state=data.adventure;
+
+        // Legacy saved worlds keep their original structure placement algorithm.
+        if(isLegacy){
+            state.generatorVersion=
+                data.player || Number.isFinite(data.updated) ||
+                Number.isFinite(data.elapsed)
+                    ?1
+                    :2;
+        }
 
         const defaults=this.create();
 
@@ -11115,6 +11124,25 @@ const LOOT_TABLES={
         ]
     ),
 
+    village:new LootTable(
+        4,7,
+        [
+            E(50,2,8,28),
+            E(56,1,5,23),
+            E(58,1,4,20),
+            E(17,3,12,24),
+            E(32,2,6,24),
+            E(51,1,5,18),
+            E(42,1,3,12,1)
+        ],
+        .12,
+        [
+            E(52,1,2,20,1),
+            E(54,1,3,18,1),
+            E(75,1,1,8,2)
+        ]
+    ),
+
     hunter:new LootTable(
         4,7,
         [
@@ -11252,7 +11280,8 @@ const STRUCTURE_NAMES={
     circle:"Древний каменный круг",
     desert:"Пустынные руины",
     snow:"Снежное убежище",
-    mountain:"Горная застава"
+    mountain:"Горная застава",
+    village:"Деревня странников"
 };
 
 class StructureTemplate{
@@ -11273,8 +11302,13 @@ class StructureTemplate{
 
         this.variant=record.variant;
 
+        const architectureSeed=
+            record.generatorVersion>=2 && record.seed!==undefined
+                ?record.seed
+                :record.id;
+
         this.random=makeRandom(
-            hashText(record.id+":architecture")
+            hashText(architectureSeed+":architecture")
         );
     }
 
@@ -11492,6 +11526,10 @@ class StructureGenerator{
                 this.desert(template);
                 break;
 
+            case "village":
+                this.village(template);
+                break;
+
             default:
                 throw new Error(
                     "Неизвестный тип структуры: "+
@@ -11500,6 +11538,151 @@ class StructureGenerator{
         }
 
         return template.compile();
+    }
+
+    village(t){
+
+        const view=(ox,oz,turn=0)=>{
+
+            const point=(x,z)=>{
+
+                let a=x,b=z;
+
+                if(turn===1){a=-z;b=x}
+                else if(turn===2){a=-x;b=-z}
+                else if(turn===3){a=z;b=-x}
+
+                return [ox+a,oz+b];
+            };
+
+            const proxy={
+
+                variant:t.variant,
+
+                set(x,y,z,id){
+                    const p=point(x,z);
+                    t.set(p[0],y,p[1],id);
+                },
+
+                foundation(x,z,material){
+                    const p=point(x,z);
+                    t.foundation(p[0],p[1],material);
+                },
+
+                floor(x1,z1,x2,z2,material,support){
+                    for(let x=x1;x<=x2;x++){
+                        for(let z=z1;z<=z2;z++){
+                            const p=point(x,z);
+                            t.set(p[0],0,p[1],material);
+                            t.foundation(p[0],p[1],support);
+                        }
+                    }
+                },
+
+                clear(x1,z1,x2,z2,height){
+                    for(let x=x1;x<=x2;x++){
+                        for(let z=z1;z<=z2;z++){
+                            for(let y=1;y<=height;y++){
+                                const p=point(x,z);
+                                t.set(p[0],y,p[1],BLOCK.AIR);
+                            }
+                        }
+                    }
+                },
+
+                chest(x,y,z,table){
+                    const p=point(x,z);
+                    t.chest(p[0],y,p[1],table);
+                }
+            };
+
+            return proxy;
+        };
+
+        const snow=t.record.biome==="snow";
+        const wood=snow?BLOCK.PINE:
+            t.variant===1?BLOCK.BIRCH:BLOCK.OAK;
+        const path= t.record.biome==="desert"
+            ?BLOCK.SANDSTONE:BLOCK.COBBLE;
+
+        // Five connected building plots, planned around a shared square.
+        const plots=[
+            [-13,-13,2],
+            [13,-13,3],
+            [-13,13,1],
+            [13,13,0]
+        ];
+
+        for(let i=0;i<plots.length;i++){
+            const [x,z,turn]=plots[i];
+            this.house(
+                view(x,z,turn),
+                i===1,
+                snow
+            );
+        }
+
+        // Walkable village cross and central meeting square.
+        for(let x=-2;x<=2;x++){
+            for(let z=-20;z<=20;z++){
+                t.set(x,0,z,path);
+                t.foundation(x,z,BLOCK.COBBLE);
+            }
+        }
+
+        for(let z=-2;z<=2;z++){
+            for(let x=-20;x<=20;x++){
+                t.set(x,0,z,path);
+                t.foundation(x,z,BLOCK.COBBLE);
+            }
+        }
+
+        t.floor(-5,-5,5,5,path,BLOCK.COBBLE);
+
+        // Short diagonal paths join each plot to the main square.
+        for(const signX of [-1,1]){
+            for(const signZ of [-1,1]){
+                for(let i=5;i<=10;i++){
+                    for(let w=-1;w<=1;w++){
+                        const x=signX*i+w;
+                        const z=signZ*i;
+                        t.set(x,0,z,path);
+                        t.foundation(x,z,BLOCK.COBBLE);
+                    }
+                }
+            }
+        }
+
+        // A covered market stall with a persistent, seeded village chest.
+        t.floor(5,5,9,9,BLOCK.PLANKS,BLOCK.COBBLE);
+        for(const x of [5,9]){
+            for(const z of [5,9]){
+                for(let y=1;y<=3;y++)t.set(x,y,z,wood);
+            }
+        }
+        t.fill(5,4,5,9,4,9,BLOCK.PLANKS);
+        t.chest(7,1,7,"village");
+        t.set(6,1,7,BLOCK.WORKBENCH);
+        t.set(8,1,7,BLOCK.LANTERN);
+
+        // Small irrigated crop plot on the village edge.
+        for(let x=-4;x<=4;x++){
+            for(let z=18;z<=24;z++){
+                if(x===0){
+                    t.set(x,1,z,BLOCK.WATER);
+                }else{
+                    t.set(x,0,z,BLOCK.FARMLAND);
+                    t.foundation(x,z,BLOCK.DIRT);
+                    t.set(x,1,z,BLOCK.SPROUTS);
+                }
+            }
+        }
+
+        // Lantern posts mark the central paths.
+        for(const [x,z] of [[-3,-3],[3,-3],[-3,3],[3,3]]){
+            t.set(x,1,z,wood);
+            t.set(x,2,z,BLOCK.LANTERN);
+        }
     }
 
     house(t,hunter,snow){
@@ -12562,6 +12745,18 @@ class StructureManager{
 
     selectType(random,biome){
 
+        if(this.state.generatorVersion<=1){
+            switch(biome){
+                case "desert": return pick(random,["desert","desert","ruins","tower"]);
+                case "forest": return pick(random,["cabin","cabin","hunter","circle","ruins"]);
+                case "snow": return pick(random,["snow","snow","tower","mountain"]);
+                case "mountain": return pick(random,["mountain","mountain","tower","ruins"]);
+                case "swamp": return pick(random,["cabin","ruins","circle"]);
+                case "plains": return pick(random,["cabin","hunter","tower","ruins","circle"]);
+                default: return null;
+            }
+        }
+
         switch(biome){
 
             case "desert":
@@ -12570,7 +12765,8 @@ class StructureManager{
                     "desert",
                     "desert",
                     "ruins",
-                    "tower"
+                    "tower",
+                    "village"
                 ]);
 
             case "forest":
@@ -12580,7 +12776,9 @@ class StructureManager{
                     "cabin",
                     "hunter",
                     "circle",
-                    "ruins"
+                    "ruins",
+                    "village",
+                    "village"
                 ]);
 
             case "snow":
@@ -12589,7 +12787,8 @@ class StructureManager{
                     "snow",
                     "snow",
                     "tower",
-                    "mountain"
+                    "mountain",
+                    "village"
                 ]);
 
             case "mountain":
@@ -12606,7 +12805,8 @@ class StructureManager{
                 return pick(random,[
                     "cabin",
                     "ruins",
-                    "circle"
+                    "circle",
+                    "village"
                 ]);
 
             case "plains":
@@ -12616,7 +12816,9 @@ class StructureManager{
                     "hunter",
                     "tower",
                     "ruins",
-                    "circle"
+                    "circle",
+                    "village",
+                    "village"
                 ]);
 
             default:
@@ -12635,7 +12837,7 @@ class StructureManager{
 
         let wet=0;
 
-        const step=2;
+        const step=type==="village"?4:2;
 
         for(let dx=-radius;dx<=radius;dx+=step){
 
@@ -12677,7 +12879,9 @@ class StructureManager{
                 ?5
                 :type==="ruins"
                     ?5
-                    :4;
+                    :type==="village"
+                        ?3
+                        :4;
 
         if(highest-lowest>maxDifference){
             return null;
@@ -12787,13 +12991,27 @@ class StructureManager{
                 random,0,3
             );
 
-            const radius=type==="desert"
-                ?11
-                :type==="circle"
-                    ?10
-                    :type==="ruins"
-                        ?8
-                        :7;
+            const radius=type==="village"
+                ?24
+                :type==="desert"
+                    ?11
+                    :type==="circle"
+                        ?10
+                        :type==="ruins"
+                            ?8
+                            :7;
+
+            if(
+                type==="village" &&
+                (
+                    x-rx*REGION_SIZE<radius+2 ||
+                    z-rz*REGION_SIZE<radius+2 ||
+                    (rx+1)*REGION_SIZE-x<radius+2 ||
+                    (rz+1)*REGION_SIZE-z<radius+2
+                )
+            ){
+                continue;
+            }
 
             const surface=this.inspectTerrain(
                 x,z,radius,type
@@ -12838,7 +13056,24 @@ class StructureManager{
                 variant,
                 rotation,
                 radius,
-
+                width:radius*2+1,
+                depth:radius*2+1,
+                height:type==="village"?12:10,
+                seed:hashText(
+                    this.seed+":"+
+                    (this.state.currentDimension||"overworld")+":"+
+                    rx+":"+rz+":"+type+":"+
+                    (this.state.generatorVersion||1)
+                ),
+                bounds:{
+                    minX:x-radius,
+                    maxX:x+radius,
+                    minY:surface.y,
+                    maxY:surface.y+(type==="village"?12:10),
+                    minZ:z-radius,
+                    maxZ:z+radius
+                },
+                generatorVersion:this.state.generatorVersion||1,
                 version:1
             };
         }
