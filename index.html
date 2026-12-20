@@ -7791,6 +7791,8 @@ class UIManager{
 
     type:$("generation").value,
 
+    generatorVersion:3,
+
     time:.34,
 
     changes:{}
@@ -10740,7 +10742,7 @@ class SaveMigrationManager{
 
         return {
             version:1,
-            generatorVersion:2,
+            generatorVersion:3,
 
             structures:{},
 
@@ -10790,11 +10792,10 @@ class SaveMigrationManager{
 
         // Legacy saved worlds keep their original structure placement algorithm.
         if(isLegacy){
-            state.generatorVersion=
-                data.player || Number.isFinite(data.updated) ||
-                Number.isFinite(data.elapsed)
-                    ?1
-                    :2;
+            const suppliedVersion=Number(data.generatorVersion);
+            state.generatorVersion=Number.isInteger(suppliedVersion)&&suppliedVersion>=1&&suppliedVersion<=3
+                ?suppliedVersion
+                :(data.player || Number.isFinite(data.updated) || Number.isFinite(data.elapsed)?1:2);
         }
 
         const defaults=this.create();
@@ -11176,6 +11177,16 @@ const LOOT_TABLES={
         ]
     ),
 
+    camp:new LootTable(
+        3,6,
+        [
+            E(17,3,10,30),E(32,2,8,26),E(58,1,3,20),
+            E(51,1,4,18),E(56,1,3,18),E(70,1,1,8,1)
+        ],
+        .1,
+        [E(52,1,2,12,1),E(54,1,3,14,1)]
+    ),
+
     mineshaft:new LootTable(
         4,8,
         [
@@ -11355,7 +11366,8 @@ const STRUCTURE_NAMES={
     snow:"Снежное убежище",
     mountain:"Горная застава",
     village:"Деревня странников",
-    mineshaft:"Заброшенная шахта"
+    mineshaft:"Заброшенная шахта",
+    camp:"Лагерь путешественников"
 };
 
 class StructureTemplate{
@@ -11608,6 +11620,10 @@ class StructureGenerator{
                 this.mineshaft(template);
                 break;
 
+            case "camp":
+                this.camp(template);
+                break;
+
             default:
                 throw new Error(
                     "Неизвестный тип структуры: "+
@@ -11616,6 +11632,34 @@ class StructureGenerator{
         }
 
         return template.compile();
+    }
+
+    camp(t){
+        t.clear(-8,-6,8,6,6);
+        t.floor(-7,-5,7,5,BLOCK.COBBLE,BLOCK.DIRT);
+        const wood=t.variant===1?BLOCK.BIRCH:BLOCK.OAK;
+        for(const x of [-4,4]){
+            for(const z of [-2,2])t.set(x,1,z,wood);
+            t.fill(x-2,2,-3,x+2,2,3,BLOCK.WOOL);
+            t.fill(x-1,3,-2,x+1,3,2,BLOCK.WOOL);
+            t.fill(x-1,4,-1,x+1,4,1,BLOCK.WOOL);
+            t.set(x,5,0,wood);
+        }
+        for(const x of [-2,2]){
+            t.set(x,1,-4,BLOCK.PLANKS);
+            t.set(x,2,-4,BLOCK.PLANKS);
+        }
+        t.set(-1,1,0,BLOCK.COBBLE);
+        t.set(0,1,0,BLOCK.LANTERN);
+        t.set(1,1,0,BLOCK.COBBLE);
+        t.set(-1,1,1,BLOCK.PLANKS);
+        t.set(1,1,1,BLOCK.PLANKS);
+        t.set(-5,1,4,wood);
+        t.set(5,1,4,wood);
+        t.set(-5,2,4,BLOCK.TORCH);
+        t.set(5,2,4,BLOCK.TORCH);
+        t.chest(6,1,-3,"camp");
+        t.chest(-6,1,-3,"camp");
     }
 
     mineshaft(t){
@@ -12915,6 +12959,9 @@ class StructureManager{
             }
         }
 
+        if(this.state.generatorVersion>=3&&(biome==="plains"||biome==="forest")&&random()<.2){
+            return "camp";
+        }
         if(biome!=="ocean"&&random()<.12){
             return "mineshaft";
         }

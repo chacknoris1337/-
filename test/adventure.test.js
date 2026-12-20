@@ -71,7 +71,11 @@ test('Adventure patch registers and preserves old/new generator versions', () =>
   const old = api.classes.SaveMigrationManager.migrate({ seed: 'old', player: { pos: [0, 0, 0] } });
   const fresh = api.classes.SaveMigrationManager.migrate({ seed: 'fresh' });
   assert.equal(old.generatorVersion, 1);
-  assert.equal(fresh.generatorVersion, 2);
+  assert.equal(fresh.generatorVersion, 2, 'unversioned legacy saves keep their existing placement version');
+  assert.equal(api.classes.SaveMigrationManager.migrate({ seed: 'v3', generatorVersion: 3 }).generatorVersion, 3);
+  assert.equal(api.classes.SaveMigrationManager.migrate({ seed: 'v2', generatorVersion: 2 }).generatorVersion, 2);
+  const created = api.classes.SaveMigrationManager.create();
+  assert.equal(created.generatorVersion, 3);
   assert.equal(Object.keys(fresh.achievements).length, 0);
   assert.equal(api.achievements.length, 40);
   const tracker = new api.classes.AchievementManager({});
@@ -126,7 +130,9 @@ test('flat-plains region placement deterministically finds villages in generator
   for (let seed = 0; seed < 300; seed++) {
     const data = { seed: String(seed) };
     const make = () => {
-      const manager = new api.classes.StructureManager({}, api.classes.SaveMigrationManager.create(), data);
+      const state = api.classes.SaveMigrationManager.create();
+      state.generatorVersion = 2;
+      const manager = new api.classes.StructureManager({}, state, data);
       manager.connect({ generator: { terrain: () => ({ h: 60, top: 1, biome: 'Равнины' }) } });
       return manager.createRecord(0, 0);
     };
@@ -199,6 +205,26 @@ test('multiplayer villagers block unsynchronized client-side trading', () => {
     state: api.classes.SaveMigrationManager.create(), nearest: () => []
   });
   assert.equal(manager.online(), true);
+});
+
+test('generatorVersion 3 adds deterministic travel camps without changing version 2 placement', () => {
+  const { api } = loadAdventure();
+  let camps = 0;
+  for (let seed = 0; seed < 300; seed++) {
+    const data = { seed: `camp-${seed}` };
+    const make = version => {
+      const state = api.classes.SaveMigrationManager.create();
+      state.generatorVersion = version;
+      const manager = new api.classes.StructureManager({}, state, data);
+      manager.connect({ generator: { terrain: () => ({ h: 60, top: 1, biome: 'Равнины' }) } });
+      return manager.createRecord(0, 0);
+    };
+    const record = make(3);
+    assert.deepEqual(record, make(3));
+    if (record?.type === 'camp') camps++;
+    assert.notEqual(make(2)?.type, 'camp');
+  }
+  assert.ok(camps > 0, 'new worlds should place travel camps');
 });
 
 test('legacy generatorVersion 1 does not acquire new structure types', () => {

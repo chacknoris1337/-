@@ -25,8 +25,8 @@ function json(res, code, data) {
   res.writeHead(code, { 'Content-Type':'application/json; charset=utf-8', 'Cache-Control':'no-store' });
   res.end(JSON.stringify(data));
 }
-function makeRoom({ id, name, seed, createdAt=Date.now(), changes={}, changesLoaded=true }) {
-  const world = { version:1, id, name, seed:String(seed), mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
+function makeRoom({ id, name, seed, generatorVersion=3, createdAt=Date.now(), changes={}, changesLoaded=true }) {
+  const world = { version:1, id, name, seed:String(seed), generatorVersion, mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
   return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editKeys:new Set(), playerStates:new Map(), pendingPlayers:new Set(), world };
 }
 
@@ -53,8 +53,10 @@ async function initPersistence() {
       difficulty VARCHAR(16) NOT NULL DEFAULT 'normal',
       world_type VARCHAR(16) NOT NULL DEFAULT 'normal',
       world_time DOUBLE PRECISION NOT NULL DEFAULT 0.34,
-      world_elapsed DOUBLE PRECISION NOT NULL DEFAULT 0
+      world_elapsed DOUBLE PRECISION NOT NULL DEFAULT 0,
+      generator_version INTEGER NOT NULL DEFAULT 3
     );
+    ALTER TABLE voxelcraft_rooms ADD COLUMN IF NOT EXISTS generator_version INTEGER NOT NULL DEFAULT 2;
     ALTER TABLE voxelcraft_rooms ADD COLUMN IF NOT EXISTS world_time DOUBLE PRECISION NOT NULL DEFAULT 0.34;
     ALTER TABLE voxelcraft_rooms ADD COLUMN IF NOT EXISTS world_elapsed DOUBLE PRECISION NOT NULL DEFAULT 0;
     CREATE TABLE IF NOT EXISTS voxelcraft_block_changes (
@@ -72,9 +74,9 @@ async function initPersistence() {
       PRIMARY KEY (room_id, player_id)
     );
   `);
-  const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type, world_time, world_elapsed FROM voxelcraft_rooms ORDER BY created_at');
+  const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type, world_time, world_elapsed, generator_version FROM voxelcraft_rooms ORDER BY created_at');
   for (const row of result.rows) {
-    const room = makeRoom({ id:row.id, name:row.name, seed:row.seed, createdAt:new Date(row.created_at).getTime(), changes:{}, changesLoaded:false });
+    const room = makeRoom({ id:row.id, name:row.name, seed:row.seed, generatorVersion:Number(row.generator_version)||2, createdAt:new Date(row.created_at).getTime(), changes:{}, changesLoaded:false });
     room.world.mode = row.mode;
     room.world.difficulty = row.difficulty;
     room.world.type = row.world_type;
@@ -109,8 +111,8 @@ async function loadRoomChanges(room) {
 async function persistRoom(room) {
   if (!pool) return;
   await pool.query(
-    'INSERT INTO voxelcraft_rooms (id,name,seed,mode,difficulty,world_type,world_time,world_elapsed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
-    [room.id, room.name, room.world.seed, room.world.mode, room.world.difficulty, room.world.type,room.world.time,room.world.elapsed]
+    'INSERT INTO voxelcraft_rooms (id,name,seed,mode,difficulty,world_type,world_time,world_elapsed,generator_version) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)',
+    [room.id, room.name, room.world.seed, room.world.mode, room.world.difficulty, room.world.type,room.world.time,room.world.elapsed,room.world.generatorVersion]
   );
 }
 async function persistBlock(room, chunk, index, id) {
