@@ -15554,7 +15554,8 @@ console.info(
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
      if(m.type==='block:error'){window.VoxelCraftNetwork?.rejectBlock(m);say(m.message)}
-     if(m.type==='position:error'||m.type==='player:error')say(m.message);
+     if(m.type==='position:error'){const accepted=m.position;if(accepted&&[accepted.x,accepted.y,accepted.z].every(Number.isFinite)&&typeof game!=="undefined"&&game.player){game.player.pos.set(accepted.x,accepted.y,accepted.z);game.player.vel.set(0,0,0);if(Number.isFinite(accepted.yaw))game.player.yaw=accepted.yaw}say(m.message)}
+     if(m.type==='player:error')say(m.message);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
    socket.onclose=()=>{worldReady=false;pingNonce='';playerList.hidden=true;document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear();if(!manualDisconnect&&document.getElementById('vcRoom').value.trim()){const delay=Math.min(30000,1000*2**Math.min(reconnectAttempts,5));reconnectAttempts++;say(`Соединение потеряно · повтор через ${Math.ceil(delay/1000)} с`);clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>document.getElementById('vcConnect').click(),delay)}else say('Отключено')};

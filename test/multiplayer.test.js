@@ -117,7 +117,9 @@ test('server replicates block changes and includes them in the next join snapsho
   await positionB;
   const speedError=waitMessage(a,'position:error');
   a.send(JSON.stringify({type:'position',x:1000,y:20,z:10,yaw:0}));
-  assert.match((await speedError).message,/быстрое перемещение/);
+  const rejectedMovement=await speedError;
+  assert.match(rejectedMovement.message,/быстрое перемещение/);
+  assert.deepEqual(rejectedMovement.position,{x:10,y:20,z:10,yaw:0});
   const blockB = waitMessage(b, 'block:update');
   const blockAckA=waitMessage(a,'block:update');
   const blockAction={type:'block:update',actionId:'block-action-0001',x:10,y:20,z:10,id:3};

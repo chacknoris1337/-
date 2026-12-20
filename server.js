@@ -369,9 +369,9 @@ async function onMessage(ws, raw) {
     if(peer.positionAt){
       const dt=Math.min(1,Math.max(.05,(now-peer.positionAt)/1000));
       const distance=Math.hypot(next.x-peer.x,next.y-peer.y,next.z-peer.z);
-      if(distance>10*dt+1)return send(ws,{type:'position:error',message:'Слишком быстрое перемещение'});
+      if(distance>10*dt+1)return send(ws,{type:'position:error',position:{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw},message:'Слишком быстрое перемещение'});
     }else if(Math.hypot(next.x,next.z)>170){
-      return send(ws,{type:'position:error',message:'Стартовая позиция вне области мира'});
+      return send(ws,{type:'position:error',position:{x:peer.x,y:peer.y,z:peer.z,yaw:peer.yaw},message:'Стартовая позиция вне области мира'});
     }
     if(now-(peer.lastPositionBroadcastAt||0)<50)return;
     peer.lastPositionBroadcastAt=now;
