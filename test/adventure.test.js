@@ -18,6 +18,7 @@ function loadAdventure() {
   class ChunkManager {}
   ChunkManager.prototype.ensure = function () {};
   class World {}
+  World.prototype.set = function () { return true; };
   class Player {}
   Player.prototype.interact = function () {};
 
@@ -61,7 +62,7 @@ function loadAdventure() {
   };
   vm.createContext(context);
   vm.runInContext(adventureScript, context);
-  return { api: window.VoxelCraftAdventure, game, inventoryState };
+  return { api: window.VoxelCraftAdventure, game, inventoryState, World, window };
 }
 
 test('Adventure patch registers and preserves old/new generator versions', () => {
@@ -178,4 +179,22 @@ test('legacy generatorVersion 1 does not acquire new structure types', () => {
     const record = manager.createRecord(0, 0);
     assert.ok(!record || !['village', 'mineshaft'].includes(record.type));
   }
+});
+
+test('local block writes emit network deltas but remote/simulation writes do not echo', () => {
+  const { game, World, window } = loadAdventure();
+  const sent = [];
+  window.VoxelCraftNetwork = {
+    connected: true,
+    applyingRemote: false,
+    sendBlock: block => sent.push(block)
+  };
+  game.world = new World();
+  game.world.set(4, 20, 7, 3);
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].x, sent[0].y, sent[0].z, sent[0].id], [4, 20, 7, 3]);
+  game.world.set(5, 20, 7, 0, false);
+  window.VoxelCraftNetwork.applyingRemote = true;
+  game.world.set(6, 20, 7, 2);
+  assert.equal(sent.length, 1);
 });

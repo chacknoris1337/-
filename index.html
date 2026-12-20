@@ -14174,6 +14174,8 @@ const originalSimulate=Game.prototype.simulate;
 
 const originalEnsure=ChunkManager.prototype.ensure;
 
+const originalWorldSet=World.prototype.set;
+
 const originalCleanup=Game.prototype.cleanup;
 
 if(
@@ -14181,6 +14183,7 @@ if(
     typeof originalSnapshot!=="function" ||
     typeof originalSimulate!=="function" ||
     typeof originalEnsure!=="function" ||
+    typeof originalWorldSet!=="function" ||
     typeof Player.prototype.interact!=="function"
 ){
 
@@ -14294,6 +14297,21 @@ function markForRebuild(manager,cx,cz){
         }
     }
 }
+
+World.prototype.set=function(x,y,z,id,notify=true,...args){
+    const changed=originalWorldSet.call(this,x,y,z,id,notify,...args);
+    const network=window.VoxelCraftNetwork;
+    if(
+        changed&&
+        notify!==false&&
+        this===game.world&&
+        network?.connected&&
+        !network.applyingRemote
+    ){
+        network.sendBlock({x,y,z,id});
+    }
+    return changed;
+};
 
 ChunkManager.prototype.ensure=function(cx,cz,...args){
 
@@ -15082,6 +15100,8 @@ console.info(
      if(m.type==='welcome'){self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined")game.load({...m.world,multiplayer:true});else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='position')update(m.player);
+     if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
+     if(m.type==='block:error')say(m.message);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
    socket.onclose=()=>{say('Отключено');document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove)};
@@ -15092,7 +15112,24 @@ console.info(
    const now=performance.now();if(now-lastSent<80)return;lastSent=now;
    const p=game.player.pos;socket.send(JSON.stringify({type:'position',x:p.x,y:p.y,z:p.z,yaw:game.player.yaw}));
  }
- window.VoxelCraftNetwork={get connected(){return !!socket&&socket.readyState===1}};
+ const network={
+   applyingRemote:false,
+   get connected(){return !!socket&&socket.readyState===1},
+   sendBlock(block){if(socket?.readyState===1)socket.send(JSON.stringify({type:'block:update',...block}))},
+   applyRemote(message){
+     if(typeof game==='undefined'||!game.world)return;
+     const {x,y,z,id}=message;
+     if(!Number.isInteger(x)||!Number.isInteger(y)||!Number.isInteger(z)||!Number.isInteger(id)||y<1||y>=128)return;
+     const world=game.world,cx=Math.floor(x/16),cz=Math.floor(z/16),chunkKey=cx+','+cz;
+     const index=(x&15)+((z&15)<<4)+(y<<8);
+     this.applyingRemote=true;
+     try{
+       if(world.loaded(x,z))world.set(x,y,z,id,false);
+       else{world.changes[chunkKey]??={};world.changes[chunkKey][index]=id}
+     }finally{this.applyingRemote=false}
+   }
+ };
+ window.VoxelCraftNetwork=network;
  tick();
 })();
 </script>
