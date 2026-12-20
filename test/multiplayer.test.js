@@ -119,6 +119,13 @@ test('server replicates block changes and includes them in the next join snapsho
   const snapshot = await welcomeC;
   const index = 10 + 10 * 16 + 20 * 256;
   assert.equal(snapshot.world.changes['0,0'][index], 3);
+  const telemetryResponse=await fetch(`http://127.0.0.1:${port}/metrics`);
+  assert.equal(telemetryResponse.status,200);
+  const telemetry=await telemetryResponse.json();
+  assert.ok(telemetry.players>=3);
+  assert.ok(telemetry.websocket.inMessages>=3);
+  assert.ok(telemetry.websocket.outJsonBytes>0);
+  assert.ok(telemetry.memoryBytes.rss>0);
 
   const playerState = {
     player:{

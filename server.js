@@ -2,6 +2,7 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const { WebSocketServer, WebSocket } = require('ws');
+const { monitorEventLoopDelay } = require('perf_hooks');
 const PORT = Number(process.env.PORT || 3000);
 const MAX_ROOMS = 1000;
 const MAX_EDITS_PER_ROOM = 50000;
@@ -11,6 +12,11 @@ const clients = new Map();
 const rooms = new Map();
 let pool = null;
 let totalStoredEdits = 0;
+const startedAt=Date.now();
+const cpuAtStart=process.cpuUsage();
+const eventLoopDelay=monitorEventLoopDelay({resolution:20});
+eventLoopDelay.enable();
+const networkMetrics={inMessages:0,outMessages:0,inJsonBytes:0,outJsonBytes:0};
 
 function roomMembers(room) {
   let count = 0;
@@ -179,6 +185,18 @@ function validPlayerState(data) {
 const server = http.createServer((req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
   if (url.pathname === '/health') { res.writeHead(200); return res.end('ok'); }
+  if(url.pathname==='/metrics'&&req.method==='GET'){
+    const memory=process.memoryUsage(),cpu=process.cpuUsage(cpuAtStart);
+    return json(res,200,{
+      uptimeSeconds:Math.floor((Date.now()-startedAt)/1000),
+      players:clients.size,rooms:rooms.size,activeEdits:totalStoredEdits,
+      databaseConfigured:Boolean(pool),
+      memoryBytes:{rss:memory.rss,heapUsed:memory.heapUsed,heapTotal:memory.heapTotal,external:memory.external},
+      cpuMicros:{user:cpu.user,system:cpu.system},
+      eventLoopDelayMs:{mean:Number.isFinite(eventLoopDelay.mean)?eventLoopDelay.mean/1e6:0,p95:eventLoopDelay.percentile(95)/1e6,max:eventLoopDelay.max/1e6},
+      websocket:{openConnections:wss.clients.size,...networkMetrics}
+    });
+  }
   if (url.pathname === '/api/rooms' && req.method === 'GET') return json(res, 200, { rooms:roomList() });
   if (url.pathname === '/api/rooms' && req.method === 'POST') {
     let body = '';
@@ -213,7 +231,13 @@ const server = http.createServer((req, res) => {
 });
 
 const wss = new WebSocketServer({ server, path:'/ws', maxPayload:4096 });
-function send(ws, data) { if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(data)); }
+function send(ws, data) {
+  if(ws.readyState!==WebSocket.OPEN)return;
+  const payload=JSON.stringify(data);
+  networkMetrics.outMessages++;
+  networkMetrics.outJsonBytes+=Buffer.byteLength(payload);
+  ws.send(payload);
+}
 function roomPeers(room, except) { return [...clients].filter(([ws,p]) => ws !== except && p.room === room); }
 
 async function onMessage(ws, raw) {
@@ -333,6 +357,8 @@ async function onMessage(ws, raw) {
 
 wss.on('connection', ws => {
   ws.on('message', raw => {
+    networkMetrics.inMessages++;
+    networkMetrics.inJsonBytes+=Buffer.byteLength(raw);
     onMessage(ws,raw).catch(error => {
       console.error('WebSocket message failed:', error.message);
       send(ws,{type:'error',message:'Ошибка обработки сообщения'});
