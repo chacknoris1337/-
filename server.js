@@ -26,8 +26,8 @@ function json(res, code, data) {
   res.end(JSON.stringify(data));
 }
 function makeRoom({ id, name, seed, createdAt=Date.now(), changes={}, changesLoaded=true }) {
-  const world = { version:1, id, name, seed:String(seed), mode:'survival', difficulty:'normal', type:'normal', time:.34, changes };
-  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editKeys:new Set(), world };
+  const world = { version:1, id, name, seed:String(seed), mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
+  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editKeys:new Set(), playerStates:new Map(), world };
 }
 
 async function initPersistence() {
@@ -51,8 +51,12 @@ async function initPersistence() {
       created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       mode VARCHAR(16) NOT NULL DEFAULT 'survival',
       difficulty VARCHAR(16) NOT NULL DEFAULT 'normal',
-      world_type VARCHAR(16) NOT NULL DEFAULT 'normal'
+      world_type VARCHAR(16) NOT NULL DEFAULT 'normal',
+      world_time DOUBLE PRECISION NOT NULL DEFAULT 0.34,
+      world_elapsed DOUBLE PRECISION NOT NULL DEFAULT 0
     );
+    ALTER TABLE voxelcraft_rooms ADD COLUMN IF NOT EXISTS world_time DOUBLE PRECISION NOT NULL DEFAULT 0.34;
+    ALTER TABLE voxelcraft_rooms ADD COLUMN IF NOT EXISTS world_elapsed DOUBLE PRECISION NOT NULL DEFAULT 0;
     CREATE TABLE IF NOT EXISTS voxelcraft_block_changes (
       room_id VARCHAR(24) NOT NULL REFERENCES voxelcraft_rooms(id) ON DELETE CASCADE,
       chunk_key VARCHAR(48) NOT NULL,
@@ -60,13 +64,22 @@ async function initPersistence() {
       block_id SMALLINT NOT NULL CHECK (block_id >= 0 AND block_id <= 104),
       PRIMARY KEY (room_id, chunk_key, block_index)
     );
+    CREATE TABLE IF NOT EXISTS voxelcraft_player_saves (
+      room_id VARCHAR(24) NOT NULL REFERENCES voxelcraft_rooms(id) ON DELETE CASCADE,
+      player_id VARCHAR(64) NOT NULL,
+      state JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (room_id, player_id)
+    );
   `);
-  const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type FROM voxelcraft_rooms ORDER BY created_at');
+  const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type, world_time, world_elapsed FROM voxelcraft_rooms ORDER BY created_at');
   for (const row of result.rows) {
     const room = makeRoom({ id:row.id, name:row.name, seed:row.seed, createdAt:new Date(row.created_at).getTime(), changes:{}, changesLoaded:false });
     room.world.mode = row.mode;
     room.world.difficulty = row.difficulty;
     room.world.type = row.world_type;
+    room.world.time = Number(row.world_time);
+    room.world.elapsed = Number(row.world_elapsed);
     rooms.set(room.id, room);
   }
   const edits = await pool.query('SELECT COUNT(*)::bigint AS count FROM voxelcraft_block_changes');
@@ -96,8 +109,8 @@ async function loadRoomChanges(room) {
 async function persistRoom(room) {
   if (!pool) return;
   await pool.query(
-    'INSERT INTO voxelcraft_rooms (id,name,seed,mode,difficulty,world_type) VALUES ($1,$2,$3,$4,$5,$6)',
-    [room.id, room.name, room.world.seed, room.world.mode, room.world.difficulty, room.world.type]
+    'INSERT INTO voxelcraft_rooms (id,name,seed,mode,difficulty,world_type,world_time,world_elapsed) VALUES ($1,$2,$3,$4,$5,$6,$7,$8)',
+    [room.id, room.name, room.world.seed, room.world.mode, room.world.difficulty, room.world.type,room.world.time,room.world.elapsed]
   );
 }
 async function persistBlock(room, chunk, index, id) {
@@ -108,6 +121,53 @@ async function persistBlock(room, chunk, index, id) {
      ON CONFLICT (room_id,chunk_key,block_index) DO UPDATE SET block_id=EXCLUDED.block_id`,
     [room.id, chunk, index, id]
   );
+}
+async function loadPlayerState(room, playerId) {
+  if (room.playerStates.has(playerId)) return room.playerStates.get(playerId);
+  if (!pool) return null;
+  const result = await pool.query(
+    'SELECT state FROM voxelcraft_player_saves WHERE room_id=$1 AND player_id=$2',
+    [room.id,playerId]
+  );
+  const state=result.rows[0]?.state||null;
+  if(state)room.playerStates.set(playerId,state);
+  return state;
+}
+async function persistPlayerState(room, playerId, state, time, elapsed) {
+  if (pool) {
+    const client=await pool.connect();
+    try{
+      await client.query('BEGIN');
+      await client.query(
+        `INSERT INTO voxelcraft_player_saves (room_id,player_id,state,updated_at)
+         VALUES ($1,$2,$3::jsonb,NOW())
+         ON CONFLICT (room_id,player_id) DO UPDATE SET state=EXCLUDED.state,updated_at=NOW()`,
+        [room.id,playerId,JSON.stringify(state)]
+      );
+      await client.query('UPDATE voxelcraft_rooms SET world_time=$2,world_elapsed=$3 WHERE id=$1',[room.id,time,elapsed]);
+      await client.query('COMMIT');
+    }catch(error){
+      try{await client.query('ROLLBACK')}catch{}
+      throw error;
+    }finally{client.release()}
+  }
+  room.playerStates.set(playerId,state);
+  room.world.time=time;
+  room.world.elapsed=elapsed;
+}
+function validPlayerState(data) {
+  if(!data||typeof data!=='object'||!data.player||typeof data.player!=='object')return false;
+  const p=data.player;
+  if(!Number.isFinite(data.time)||data.time<0||data.time>1||!Number.isFinite(data.elapsed)||data.elapsed<0||data.elapsed>1e10)return false;
+  if(!Array.isArray(p.pos)||p.pos.length!==3||!p.pos.every(Number.isFinite))return false;
+  if(Math.abs(p.pos[0])>100000||p.pos[1]<1||p.pos[1]>=128||Math.abs(p.pos[2])>100000)return false;
+  if(!Array.isArray(p.spawn)||p.spawn.length!==3||!p.spawn.every(Number.isFinite)||Math.abs(p.spawn[0])>100000||p.spawn[1]<1||p.spawn[1]>=128||Math.abs(p.spawn[2])>100000)return false;
+  if(!Number.isFinite(p.yaw)||Math.abs(p.yaw)>1000||!Number.isFinite(p.pitch)||Math.abs(p.pitch)>Math.PI/2+.01)return false;
+  if(!Array.isArray(p.inventory?.slots)||p.inventory.slots.length!==36||!Array.isArray(p.inventory?.armor)||p.inventory.armor.length!==4)return false;
+  const validStack=stack=>stack===null||(stack&&Number.isInteger(stack.id)&&stack.id>0&&stack.id<=MAX_BLOCK_ID&&Number.isInteger(stack.n)&&stack.n>0&&stack.n<=64&& (stack.dur===undefined||Number.isFinite(stack.dur)&&stack.dur>=0&&stack.dur<=100000));
+  if(!p.inventory.slots.every(validStack)||!p.inventory.armor.every(validStack))return false;
+  if(!Number.isFinite(p.health)||p.health<0||p.health>20||!Number.isFinite(p.hunger)||p.hunger<0||p.hunger>20||!Number.isFinite(p.xp)||p.xp<0||p.xp>1000000)return false;
+  try { return JSON.stringify(data).length<=8192; } catch { return false; }
 }
 
 const server = http.createServer((req, res) => {
@@ -162,9 +222,19 @@ async function onMessage(ws, raw) {
       console.error('Could not load room changes:', error.message);
       return send(ws, { type:'error', message:'Не удалось загрузить сохранённый мир' });
     }
-    const peer = { id:Math.random().toString(36).slice(2,10), room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:0, y:0, z:0, yaw:0 };
+    const playerId=typeof msg.playerId==='string'&&/^[a-zA-Z0-9_-]{8,64}$/.test(msg.playerId)
+      ?msg.playerId
+      :Math.random().toString(36).slice(2,14);
+    let playerState;
+    try { playerState=await loadPlayerState(room,playerId); }
+    catch(error){
+      console.error('Could not load player save:',error.message);
+      return send(ws,{type:'error',message:'Не удалось загрузить сохранение игрока'});
+    }
+    const savedPos=playerState?.player?.pos;
+    const peer = { id:Math.random().toString(36).slice(2,10), playerId, room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:savedPos?.[0]||0, y:savedPos?.[1]||0, z:savedPos?.[2]||0, yaw:playerState?.player?.yaw||0 };
     clients.set(ws, peer);
-    send(ws, { type:'welcome', id:peer.id, room:room.name, world:{ ...room.world, changes:room.changes }, players:roomPeers(roomId,ws).map(([,p]) => p) });
+    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes }, players:roomPeers(roomId,ws).map(([,p]) => p) });
     for (const [other] of roomPeers(roomId,ws)) send(other, { type:'joined', player:peer });
     return;
   }
@@ -172,6 +242,25 @@ async function onMessage(ws, raw) {
     const peer = clients.get(ws);
     for (const k of ['x','y','z','yaw']) if (Number.isFinite(msg[k])) peer[k] = Math.max(-100000,Math.min(100000,msg[k]));
     for (const [other] of roomPeers(peer.room,ws)) send(other, { type:'position', player:peer });
+    return;
+  }
+  if(msg.type==='player:save'&&clients.has(ws)){
+    const peer=clients.get(ws),room=rooms.get(peer.room);
+    if(msg.playerId!==peer.playerId||!validPlayerState(msg.state))
+      return send(ws,{type:'player:error',message:'Некорректные данные сохранения'});
+    const now=Date.now();
+    if(now-(peer.lastSaveAt||0)<1000)return;
+    peer.lastSaveAt=now;
+    try{
+      await persistPlayerState(room,peer.playerId,msg.state,msg.state.time,msg.state.elapsed);
+      const p=msg.state.player;
+      [peer.x,peer.y,peer.z]=p.pos;
+      peer.yaw=Number.isFinite(p.yaw)?p.yaw:peer.yaw;
+      send(ws,{type:'player:saved'});
+    }catch(error){
+      console.error('Could not persist player save:',error.message);
+      send(ws,{type:'player:error',message:'Не удалось сохранить игрока'});
+    }
     return;
   }
   if (msg.type !== 'block:update' || !clients.has(ws)) return;

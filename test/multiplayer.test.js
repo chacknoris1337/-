@@ -78,12 +78,12 @@ test('server replicates block changes and includes them in the next join snapsho
   const a = await openSocket(port);
   sockets.push(a);
   const welcomeA = waitMessage(a, 'welcome');
-  a.send(JSON.stringify({ type: 'join', name: 'A', room: room.id }));
+  a.send(JSON.stringify({ type: 'join', name: 'A', playerId: 'stable-profile-0001', room: room.id }));
   await welcomeA;
   const b = await openSocket(port);
   sockets.push(b);
   const welcomeB = waitMessage(b, 'welcome');
-  b.send(JSON.stringify({ type: 'join', name: 'B', room: room.id }));
+  b.send(JSON.stringify({ type: 'join', name: 'B', playerId: 'stable-profile-0002', room: room.id }));
   await welcomeB;
 
   const positionB = waitMessage(b, 'position');
@@ -102,9 +102,29 @@ test('server replicates block changes and includes them in the next join snapsho
   const c = await openSocket(port);
   sockets.push(c);
   const welcomeC = waitMessage(c, 'welcome');
-  c.send(JSON.stringify({ type: 'join', name: 'C', room: room.id }));
+  c.send(JSON.stringify({ type: 'join', name: 'C', playerId: 'stable-profile-0003', room: room.id }));
   const snapshot = await welcomeC;
   const index = 10 + 10 * 16 + 20 * 256;
   assert.equal(snapshot.world.changes['0,0'][index], 3);
-  a.close(); b.close(); c.close();
+
+  const playerState = {
+    player:{
+      pos:[10,20,10],spawn:[0,50,0],yaw:.5,pitch:0,health:18,hunger:16,
+      saturation:4,xp:12,
+      inventory:{slots:Array(36).fill(null),armor:Array(4).fill(null),selected:0}
+    },
+    time:.72,elapsed:1800
+  };
+  const savedAck=waitMessage(a,'player:saved');
+  a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:playerState}));
+  await savedAck;
+  const closed=new Promise(resolve=>a.once('close',resolve));
+  a.close();
+  await closed;
+  const reconnect=await openSocket(port);sockets.push(reconnect);
+  const restored=waitMessage(reconnect,'welcome');
+  reconnect.send(JSON.stringify({type:'join',name:'A again',playerId:'stable-profile-0001',room:room.id}));
+  const rejoined=await restored;
+  assert.deepEqual(rejoined.playerState,playerState);
+  b.close(); c.close(); reconnect.close();
 });
