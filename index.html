@@ -6028,7 +6028,7 @@ class EntityManager{
   if(!manager||!p)return;
   const cleared=manager.state.cryptCleared||(manager.state.cryptCleared={});
   for(const site of manager.nearest(p,"crypt",1)){
-   if(cleared[site.id]||this.cryptGuards.has(site.id))continue;
+   if(cleared[site.id]||this.cryptGuards.has(site.id)||this.mobs.length+2>(mobile?9:17))continue;
    const dx=p.x-site.x,dz=p.z-site.z;
    if(dx*dx+dz*dz>12*12||p.y>site.surfaceY+1||p.y<site.y-2)continue;
    const random=makeRandom(site.seed),guardTypes=[5,6,7];
