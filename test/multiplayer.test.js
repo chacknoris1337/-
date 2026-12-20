@@ -54,7 +54,7 @@ function waitMessage(socket, type, timeout = 2000) {
 test('server replicates block changes and includes them in the next join snapshot', async t => {
   const port = await unusedPort();
   const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
-    env: { ...process.env, PORT: String(port) },
+    env: { ...process.env, PORT: String(port), DATABASE_URL: '' },
     stdio: ['ignore', 'ignore', 'inherit']
   });
   const sockets = [];
