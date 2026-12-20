@@ -13860,6 +13860,8 @@ class Game{
     this.ui.main();
    });
 
+   if(data.multiplayer)this.ui.resume();
+
    this.saves.save(false);
 
   }catch(error){
@@ -14377,7 +14379,7 @@ try{
  async function refreshRooms(){roomsBox.textContent='Загрузка списка…';try{const r=await fetch('/api/rooms');const data=await r.json();roomsBox.replaceChildren();if(!data.rooms.length){roomsBox.textContent='Пока нет серверов. Создайте свой!';return}for(const room of data.rooms){const b=document.createElement('button');b.className='vcroomitem';b.textContent=room.name+' · '+room.id;const count=document.createElement('span');count.textContent='Игроков: '+room.players;b.appendChild(count);b.onclick=()=>{document.getElementById('vcRoom').value=room.id;say('Выбран сервер: '+room.name)};roomsBox.appendChild(b)}}catch{roomsBox.textContent='Не удалось загрузить список серверов'}}
  document.getElementById('vcMultiToggle').onclick=()=>{panel.hidden=!panel.hidden;if(!panel.hidden)refreshRooms()};
  document.getElementById('vcRefresh').onclick=refreshRooms;
- document.getElementById('vcCreate').onclick=async()=>{const name=document.getElementById('vcServerName').value.trim();if(!name){say('Введите название мира');return}try{const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось создать');document.getElementById('vcRoom').value=data.room.id;say('Сервер создан! Код для друзей: '+data.room.id);await refreshRooms()}catch(e){say(e.message)}};
+ document.getElementById('vcCreate').onclick=async()=>{const name=document.getElementById('vcServerName').value.trim();if(!name){say('Введите название мира');return}try{const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось создать');document.getElementById('vcRoom').value=data.room.id;say('Сервер создан · код для друзей: '+data.room.id+' · загрузка мира…');await refreshRooms();document.getElementById('vcConnect').click()}catch(e){say(e.message)}};
  function makeAvatar(p){
    if(!window.game?.scene)return;
    let body=new THREE.Mesh(new THREE.BoxGeometry(.65,1.7,.4),new THREE.MeshLambertMaterial({color:0x54c9c3}));
@@ -14394,7 +14396,7 @@ try{
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
      if(m.type==='error'){say(m.message);socket.close();return}
-     if(m.type==='welcome'){self=m.id;(m.players||[]).forEach(update);say('В сети · '+(m.players.length+1)+' игрок(а)');document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true}
+     if(m.type==='welcome'){self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&window.game)game.load({...m.world,multiplayer:true});else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='position')update(m.player);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
