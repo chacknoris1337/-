@@ -126,11 +126,14 @@ test('server replicates block changes and includes them in the next join snapsho
       saturation:4,xp:12,
       inventory:{slots:Array(36).fill(null),armor:Array(4).fill(null),selected:0}
     },
-    time:.72,elapsed:1800
+    time:.72,elapsed:1800,achievements:{blocksMined_1:123456789}
   };
   const savedAck=waitMessage(a,'player:saved');
   a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:playerState}));
   await savedAck;
+  const badAchievement=waitMessage(a,'player:error');
+  a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:{...playerState,achievements:{blocksMined_1:'not-a-time'}}}));
+  assert.match((await badAchievement).message,/Некорректные данные/);
   const rejectedSave=waitMessage(a,'player:error');
   a.send(JSON.stringify({type:'player:save',playerId:'stable-profile-0001',state:{...playerState,player:{...playerState.player,pos:[0,999,0]}}}));
   assert.match((await rejectedSave).message,/Некорректные данные/);

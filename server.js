@@ -169,6 +169,10 @@ function validPlayerState(data) {
   const validStack=stack=>stack===null||(stack&&Number.isInteger(stack.id)&&stack.id>0&&stack.id<=MAX_BLOCK_ID&&Number.isInteger(stack.n)&&stack.n>0&&stack.n<=64&& (stack.dur===undefined||Number.isFinite(stack.dur)&&stack.dur>=0&&stack.dur<=100000));
   if(!p.inventory.slots.every(validStack)||!p.inventory.armor.every(validStack))return false;
   if(!Number.isFinite(p.health)||p.health<0||p.health>20||!Number.isFinite(p.hunger)||p.hunger<0||p.hunger>20||!Number.isFinite(p.xp)||p.xp<0||p.xp>1000000)return false;
+  if(data.achievements!==undefined){
+    if(!data.achievements||typeof data.achievements!=='object'||Array.isArray(data.achievements)||Object.keys(data.achievements).length>100)return false;
+    for(const [id,at] of Object.entries(data.achievements))if(!/^[a-zA-Z0-9_-]{1,64}$/.test(id)||!Number.isFinite(at)||at<0)return false;
+  }
   try { return JSON.stringify(data).length<=8192; } catch { return false; }
 }
 
