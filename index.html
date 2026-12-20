@@ -10447,6 +10447,7 @@ try{
 if(
     typeof Game==="undefined" ||
     typeof World==="undefined" ||
+    typeof Player==="undefined" ||
     typeof ChunkManager==="undefined" ||
     typeof game==="undefined"
 ){
@@ -10460,7 +10461,7 @@ if(window.VoxelCraftAdventure){
     return;
 }
 
-const VERSION="2.0.1";
+const VERSION="2.1.0";
 
 const REGION_SIZE=128;
 
@@ -10704,6 +10705,8 @@ class SaveMigrationManager{
             initializedChests:{},
 
             openedChests:{},
+
+            villagers:{},
 
             statistics:{},
 
@@ -13769,7 +13772,277 @@ class StructureManager{
     }
 }
 
+class VillageNPCManager{
+
+    constructor(app,structures){
+        this.app=app;
+        this.structures=structures;
+        this.state=structures.state;
+        this.villagers=this.state.villagers;
+        this.live=new Map();
+        this.scanTimer=0;
+        this.updateTimer=0;
+        this.maxActive=12;
+        this.multiplayer=Boolean(app.data?.multiplayer);
+        this.names=["Агата","Борис","Веста","Глеб","Дарья","Елисей","Ждан","Злата","Ивар","Кира","Лада","Мирон"];
+        this.jobs=["Фермер","Кузнец","Пекарь","Торговец"];
+        this.colors=["#789b4d","#66717b","#ba8b52","#7778a2"];
+    }
+
+    online(){
+        return this.multiplayer||window.VoxelCraftNetwork?.connected===true;
+    }
+
+    point(site,x,z){
+        let a=x,b=z;
+        if(site.rotation===1){a=-z;b=x}
+        else if(site.rotation===2){a=-x;b=-z}
+        else if(site.rotation===3){a=z;b=-x}
+        return [site.x+a,site.z+b];
+    }
+
+    makeData(site,index){
+        const id=site.id+"-villager-"+index;
+        if(!this.villagers[id]){
+            const rng=makeRandom(hashText(id+":resident"));
+            const homes=[[-13,-8],[8,-13],[-8,13],[13,8]];
+            const home=this.point(site,...homes[index%homes.length]);
+            const station=this.point(site,...[
+                [2,16],[0,-9],[0,0],[7,7]
+            ][index%4]);
+            this.villagers[id]={
+                id,
+                villageId:site.id,
+                name:this.names[randomInteger(rng,0,this.names.length-1)],
+                profession:this.jobs[index%this.jobs.length],
+                home:[home[0]+.5,site.y+1,home[1]+.5],
+                station:[station[0]+.5,site.y+1,station[1]+.5],
+                health:20,
+                level:1,
+                stock:[8,8],
+                restockDay:0
+            };
+        }
+        return this.villagers[id];
+    }
+
+    offersFor(record){
+        const offers={
+            "Фермер":[
+                {cost:64,costN:3,reward:58,rewardN:2,label:"Поставить хлеб на стол"},
+                {cost:63,costN:4,reward:58,rewardN:1,label:"Обменять семена на хлеб"}
+            ],
+            "Кузнец":[
+                {cost:52,costN:3,reward:88,rewardN:1,label:"Железо за железный меч"},
+                {cost:52,costN:2,reward:85,rewardN:1,label:"Железо за железную кирку"}
+            ],
+            "Пекарь":[
+                {cost:64,costN:2,reward:58,rewardN:2,label:"Зерно за свежий хлеб"},
+                {cost:59,costN:2,reward:60,rewardN:2,label:"Сырое мясо за жареное"}
+            ],
+            "Торговец":[
+                {cost:57,costN:4,reward:56,rewardN:1,label:"Ягоды за яблоко"},
+                {cost:54,costN:3,reward:52,rewardN:1,label:"Медь за железный слиток"}
+            ]
+        };
+        return offers[record.profession]||[];
+    }
+
+    spawn(site,index){
+        const record=this.makeData(site,index);
+        if(this.live.has(record.id))return;
+        const group=new THREE.Group();
+        const geometry=this.app.entities.cube;
+        const jobIndex=this.jobs.indexOf(record.profession);
+        const material=this.app.entities.material(this.colors[jobIndex]||"#718777");
+        const skin=this.app.entities.material("#d7aa87");
+        const dark=this.app.entities.material("#463a32");
+        const part=(x,y,z,w,h,d,mat)=>{
+            const mesh=new THREE.Mesh(geometry,mat);
+            mesh.position.set(x,y,z);mesh.scale.set(w,h,d);group.add(mesh);return mesh;
+        };
+        part(0,1.02,0,.55,.72,.34,material);
+        const head=part(0,1.64,0,.42,.42,.42,skin);
+        part(0,1.89,0,.46,.12,.46,dark);
+        const arms=[part(-.38,1.04,0,.16,.62,.18,material),part(.38,1.04,0,.16,.62,.18,material)];
+        const legs=[part(-.14,.42,0,.18,.45,.2,dark),part(.14,.42,0,.18,.45,.2,dark)];
+        if(record.profession==="Кузнец")part(.44,1.42,-.03,.1,.34,.1,"#aeb8bb");
+        if(record.profession==="Фермер")part(.24,1.55,0,.1,.17,.1,"#668b43");
+        const pos=record.home.slice();
+        group.position.set(pos[0],pos[1],pos[2]);
+        this.app.scene.add(group);
+        const center=this.point(site,0,0);
+        this.live.set(record.id,{
+            record,site,group,head,arms,legs,
+            pos:V(...pos),
+            target:V(...pos),
+            center:V(center[0]+.5,site.y+1,center[1]+.5),
+            phase:0,
+            mode:"home",
+            waypoints:[],
+            waypoint:0
+        });
+    }
+
+    scan(){
+        const p=this.app.player?.pos;
+        if(!p)return;
+        const sites=this.structures.nearest(p,"village",2)
+            .filter(site=>site.distance<72)
+            .slice(0,3);
+        let added=0;
+        for(const site of sites){
+            for(let i=0;i<4&&this.live.size<this.maxActive;i++){
+                this.spawn(site,i);added++;
+            }
+        }
+        for(const [id,npc] of this.live){
+            const dx=npc.pos.x-p.x,dz=npc.pos.z-p.z;
+            if(dx*dx+dz*dz>90*90){
+                this.app.scene.remove(npc.group);
+                this.live.delete(id);
+            }
+        }
+    }
+
+    update(dt){
+        if(this.app.state!=="play"||!this.app.player||this.app.preview)return;
+        this.scanTimer+=dt;this.updateTimer+=dt;
+        if(this.scanTimer>=2){this.scanTimer=0;this.scan()}
+        if(this.updateTimer<.2)return;
+        const step=this.updateTimer;this.updateTimer=0;
+        const online=this.online();
+        const day=Math.floor(this.app.elapsed/1200);
+        for(const npc of this.live.values()){
+            const record=npc.record;
+            if(!online&&day>record.restockDay){
+                record.stock=[8,8];record.restockDay=day;
+            }
+            const hour=this.app.time;
+            const working=!online&&hour>=.28&&hour<.76;
+            const mode=working?"work":"home";
+            if(npc.mode!==mode){
+                npc.mode=mode;
+                const endpoint=working?record.station:record.home;
+                npc.waypoints=[
+                    [npc.center.x,npc.center.y,npc.center.z],
+                    endpoint
+                ];
+                npc.waypoint=0;
+                const currentEndpoint=npc.pos.distanceTo(V(...endpoint));
+                if(currentEndpoint<1.8)npc.waypoint=1;
+            }
+            const waypoint=npc.waypoints[npc.waypoint];
+            const destination=waypoint||record.home;
+            npc.target.set(destination[0],destination[1],destination[2]);
+            if(npc.pos.distanceTo(npc.target)<1.1&&npc.waypoint<npc.waypoints.length-1){
+                npc.waypoint++;
+                const next=npc.waypoints[npc.waypoint];
+                npc.target.set(next[0],next[1],next[2]);
+            }
+            const delta=npc.target.clone().sub(npc.pos);
+            const distance=delta.length();
+            if(distance>.18){
+                delta.normalize();
+                const speed=Math.min(1.1,distance)*step;
+                const nx=npc.pos.x+delta.x*speed;
+                const nz=npc.pos.z+delta.z*speed;
+                if(this.app.world.loaded(F(nx),F(nz))){
+                    const floorY=this.app.world.surface(F(nx),F(nz))+1;
+                    if(Math.abs(floorY-npc.pos.y)<1.2){
+                        npc.pos.x=nx;npc.pos.z=nz;
+                        npc.pos.y+=(floorY-npc.pos.y)*Math.min(1,step*4);
+                    }else{
+                        npc.target.copy(npc.pos);
+                    }
+                }
+            }
+            npc.phase+=step*6;
+            npc.legs[0].rotation.x=Math.sin(npc.phase)*.24;
+            npc.legs[1].rotation.x=-Math.sin(npc.phase)*.24;
+            npc.arms[0].rotation.x=-npc.legs[0].rotation.x;
+            npc.arms[1].rotation.x=-npc.legs[1].rotation.x;
+            const player=this.app.player.pos;
+            const dx=player.x-npc.pos.x,dz=player.z-npc.pos.z;
+            if(dx*dx+dz*dz<36)npc.group.rotation.y=Math.atan2(dx,dz);
+            npc.group.position.copy(npc.pos);
+        }
+    }
+
+    target(origin,direction,maxDistance=4.5){
+        let best=null,bestDistance=maxDistance;
+        for(const npc of this.live.values()){
+            const delta=npc.pos.clone().add(V(0,1,0)).sub(origin);
+            const along=delta.dot(direction);
+            if(along<=0||along>=bestDistance)continue;
+            if(delta.addScaledVector(direction,-along).length()<.62){
+                best=npc;bestDistance=along;
+            }
+        }
+        return best;
+    }
+
+    canFit(inventory,id,count){
+        const max=game.reg.max(id);let remaining=count;
+        for(const slot of inventory.slots){
+            if(slot?.id===id)remaining-=Math.max(0,max-slot.n);
+            else if(!slot)remaining-=max;
+            if(remaining<=0)return true;
+        }
+        return false;
+    }
+
+    openTrade(npc){
+        if(this.online()){
+            game.ui.toast("Торговля в сетевой игре появится после серверной синхронизации инвентарей.");
+            return;
+        }
+        const record=npc.record;
+        const offers=this.offersFor(record);
+        game.ui.release("trade");
+        game.ui.show(`<h2>Торговля · ${escapeText(record.name)}</h2><p class="small">${escapeText(record.profession)} · уровень ${record.level} · обмен предметами</p><div id="vcTradeRows"></div><button id="vcTradeClose">Закрыть</button>`);
+        const rows=$("vcTradeRows");
+        offers.forEach((offer,i)=>{
+            const input=game.reg.get(offer.cost),output=game.reg.get(offer.reward);
+            const stock=record.stock[i]??0;
+            const disabled=game.player.inventory.count(offer.cost)<offer.costN||!this.canFit(game.player.inventory,offer.reward,offer.rewardN)||stock<=0;
+            const button=document.createElement("button");
+            button.id="vcTrade"+i;button.disabled=disabled;button.style.display="block";button.style.width="100%";
+            button.textContent=`${offer.label} — ${offer.costN} ${input?.name||"предмет"} → ${offer.rewardN} ${output?.name||"предмет"} · запас ${stock}`;
+            rows.appendChild(button);
+            game.ui.bind(button.id,()=>this.trade(npc,i));
+        });
+        game.ui.bind("vcTradeClose",()=>game.ui.resume());
+    }
+
+    trade(npc,index){
+        const record=npc.record,offer=this.offersFor(record)[index];
+        if(!offer||record.stock[index]<=0){game.ui.toast("Товара нет в наличии.");return}
+        const inventory=game.player.inventory;
+        if(inventory.count(offer.cost)<offer.costN){game.ui.toast("Не хватает предметов для обмена.");return}
+        if(!this.canFit(inventory,offer.reward,offer.rewardN)){game.ui.toast("Освободите место в инвентаре.");return}
+        if(!inventory.remove(offer.cost,offer.costN))return;
+        const overflow=inventory.add(offer.reward,offer.rewardN);
+        if(overflow){
+            inventory.add(offer.cost,offer.costN);
+            game.ui.toast("Обмен отменён: в инвентаре нет места.");
+            return;
+        }
+        record.stock[index]--;
+        record.level=Math.min(5,record.level+(record.stock[index]===0?1:0));
+        game.ui.toast("Обмен завершён.");
+        this.openTrade(npc);
+    }
+
+    dispose(){
+        for(const npc of this.live.values())this.app.scene.remove(npc.group);
+        this.live.clear();
+    }
+}
+
 let activeManager=null;
+
+let activeVillagers=null;
 
 let pendingManager=null;
 
@@ -13783,11 +14056,14 @@ const originalSimulate=Game.prototype.simulate;
 
 const originalEnsure=ChunkManager.prototype.ensure;
 
+const originalCleanup=Game.prototype.cleanup;
+
 if(
     typeof originalLoad!=="function" ||
     typeof originalSnapshot!=="function" ||
     typeof originalSimulate!=="function" ||
-    typeof originalEnsure!=="function"
+    typeof originalEnsure!=="function" ||
+    typeof Player.prototype.interact!=="function"
 ){
 
     console.error(
@@ -13795,6 +14071,20 @@ if(
     );
 
     return;
+}
+
+if(typeof originalCleanup==="function"){
+    Game.prototype.cleanup=function(...args){
+        if(activeVillagers){
+            activeVillagers.dispose();
+            activeVillagers=null;
+        }
+        if(activeManager){
+            activeManager.dispose();
+            activeManager=null;
+        }
+        return originalCleanup.apply(this,args);
+    };
 }
 
 function findWorld(manager){
@@ -13972,6 +14262,11 @@ Game.prototype.load=async function(data,...args){
         data
     );
 
+    if(activeVillagers){
+        activeVillagers.dispose();
+        activeVillagers=null;
+    }
+
     if(activeManager){
 
         activeManager.dispose();
@@ -13998,6 +14293,10 @@ Game.prototype.load=async function(data,...args){
         );
 
         activeManager=manager;
+
+        if(this.world){
+            activeVillagers=new VillageNPCManager(this,manager);
+        }
 
         if(this.world){
 
@@ -14114,10 +14413,33 @@ Game.prototype.simulate=function(dt,...args){
         activeManager &&
         !this.preview
     ){
-
         activeManager.update(dt);
     }
 
+    if(activeVillagers&&!this.preview){
+        activeVillagers.update(dt);
+    }
+
+    return result;
+};
+
+const originalPlayerInteract=Player.prototype.interact;
+
+Player.prototype.interact=function(dt,...args){
+    const npc=activeVillagers
+        ?activeVillagers.target(this.eye(),this.direction(),4.5)
+        :null;
+    if(npc&&game.controls?.right&&this.useCooldown<=0){
+        this.useCooldown=.35;
+        this.resetBreak();
+        activeVillagers.openTrade(npc);
+        return;
+    }
+    const result=originalPlayerInteract.call(this,dt,...args);
+    if(npc&&game.state==="play"){
+        $("target").style.display="block";
+        $("target").textContent=npc.record.name+" · "+npc.record.profession+" — ПКМ: торговля";
+    }
     return result;
 };
 
@@ -14222,7 +14544,9 @@ window.VoxelCraftAdventure={
 
         StatisticsManager,
 
-        SaveMigrationManager
+        SaveMigrationManager,
+
+        VillageNPCManager
     },
 
     rarity:RARITY,
@@ -14247,6 +14571,12 @@ window.VoxelCraftAdventure={
 
         return activeManager
             ?activeManager.state.discovered
+            :null;
+    },
+
+    get villagers(){
+        return activeVillagers
+            ?activeVillagers.villagers
             :null;
     },
 
@@ -14644,6 +14974,7 @@ console.info(
    const now=performance.now();if(now-lastSent<80)return;lastSent=now;
    const p=game.player.pos;socket.send(JSON.stringify({type:'position',x:p.x,y:p.y,z:p.z,yaw:game.player.yaw}));
  }
+ window.VoxelCraftNetwork={get connected(){return !!socket&&socket.readyState===1}};
  tick();
 })();
 </script>
