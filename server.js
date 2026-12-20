@@ -239,7 +239,7 @@ const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', chunk => {
       body += chunk;
-      if (body.length > 2048) { res.writeHead(413); res.end('Payload too large'); req.destroy(); }
+      if (Buffer.byteLength(body) > 50*1024*1024) { res.writeHead(413); res.end('Payload too large'); req.destroy(); }
     });
     req.on('end', async () => {
       let input;
@@ -247,12 +247,17 @@ const server = http.createServer((req, res) => {
       catch { return json(res, 400, { error:'Некорректный JSON' }); }
       const name = String(input.name || '').trim().replace(/[<>]/g,'').slice(0,32);
       if (!name) return json(res, 400, { error:'Укажите название мира' });
+      const source=input.world;
+      if(source!==undefined&&(!source||source.version!==1||typeof source.seed!=='string'||!source.changes||typeof source.changes!=='object'||Array.isArray(source.changes)))return json(res,400,{error:'Некорректное сохранение мира'});
       if (rooms.size >= MAX_ROOMS) return json(res, 503, { error:'Достигнут лимит комнат сервера' });
       let id;
       do { id = Math.random().toString(36).slice(2,8).toUpperCase(); } while (rooms.has(id));
-      const room = makeRoom({ id, name, seed:String(Math.floor(Math.random()*2147483647)) });
+      const room = makeRoom({ id, name, seed:source?source.seed:String(Math.floor(Math.random()*2147483647)), generatorVersion:3, changes:source?source.changes:{}, revision:0 });
+      if(source){room.world.mode=['survival','creative','adventure'].includes(source.mode)?source.mode:'survival';room.world.difficulty=['peaceful','easy','normal','hard'].includes(source.difficulty)?source.difficulty:'normal';room.world.type=typeof source.type==='string'?source.type:'normal';room.world.time=Number.isFinite(source.time)?source.time:.34;room.world.elapsed=Number.isFinite(source.elapsed)?source.elapsed:0;for(const [chunk,blocks] of Object.entries(source.changes)){if(!/^-?\d+,-?\d+,-?\d+$/.test(chunk)||!blocks||typeof blocks!=='object'||Array.isArray(blocks))return json(res,400,{error:'Повреждены изменения блоков'});for(const [index,block] of Object.entries(blocks)){if(!/^\d+$/.test(index)||!Number.isInteger(block)||block<0||block>MAX_BLOCK_ID)return json(res,400,{error:'Повреждён блок в сохранении'});room.editKeys.add(`${chunk}:${index}`)}}}
       try {
         await persistRoom(room);
+        if(pool&&source){for(const [chunk,blocks] of Object.entries(room.changes))for(const [index,block] of Object.entries(blocks))await pool.query('INSERT INTO voxelcraft_block_changes(room_id,chunk_key,block_index,block_id) VALUES($1,$2,$3,$4)',[room.id,chunk,Number(index),block]);await pool.query('UPDATE voxelcraft_rooms SET mode=$2,difficulty=$3,world_type=$4,world_time=$5,world_elapsed=$6 WHERE id=$1',[room.id,room.world.mode,room.world.difficulty,room.world.type,room.world.time,room.world.elapsed])}
+        totalStoredEdits+=room.editKeys.size;
         rooms.set(id, room);
         return json(res, 201, { room:{ id:room.id, name:room.name, seed:room.world.seed, players:0 } });
       } catch (error) {
