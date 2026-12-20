@@ -763,6 +763,13 @@ h2{
     color:#c4d8cc;
 }
 
+#vcAchievementToggle{position:fixed;right:12px;top:12px;z-index:180;padding:8px 12px;background:#263c31;color:#fff;border:2px solid #a38755;cursor:pointer}
+#vcAchievementPanel{position:fixed;right:12px;top:54px;z-index:181;width:min(380px,92vw);max-height:75vh;overflow:auto;background:#111c18f5;color:#eee;border:2px solid #a38755;padding:12px;font:13px/1.4 monospace}
+#vcAchievementPanel[hidden]{display:none}
+#vcAchievementPanel h3{margin:4px 0 10px;color:#ffdc83}
+.vcAchievement{padding:8px;border-bottom:1px solid #496050}
+.vcAchievement.locked{opacity:.65}
+.vcAchievement progress{width:100%;height:8px}
 #vcAdventureDebug{
     position:fixed;
     left:10px;
@@ -809,6 +816,8 @@ h2{
 <body>
 
 <div id="world"></div>
+<button id="vcAchievementToggle" type="button">🏆 Достижения</button>
+<div id="vcAchievementPanel" hidden></div>
 
 <div id="mobile">
 
@@ -10616,9 +10625,41 @@ class AdventureMessage{
     }
 }
 
+const ACHIEVEMENTS=(()=>{
+    const groups=[
+        ["blocksMined","Добыто блоков","Добыть блоки",[1,25,100,500,2000]],
+        ["blocksPlaced","Строитель","Поставить блоки",[1,25,100,500,2000]],
+        ["distanceTravelled","Путь странника","Пройти блоков",[100,500,2000,10000,50000]],
+        ["discoveredStructures","Следопыт","Открыть структур",[1,3,10,25,50]],
+        ["openedTreasureChests","Охотник за сокровищами","Открыть сундуков",[1,5,15,50,100]],
+        ["enemiesDefeated","Защитник","Победить существ",[1,10,50,250,1000]],
+        ["generatedStructures","Край за краем","Сгенерировать структур",[1,5,20,50,100]],
+        ["deaths","Память о падениях","Пережить смертей",[1,10,50,100,250]]
+    ];
+    const levels=["Первый шаг","Путешественник","Исследователь","Ветеран","Легенда"];
+    return groups.flatMap(([stat,title,verb,thresholds])=>thresholds.map((target,i)=>({
+        id:stat+"_"+(i+1),stat,target,name:levels[i]+": "+title,
+        description:verb+" — "+target
+    })));
+})();
+
+class AchievementManager{
+    constructor(unlocked={}){this.unlocked=unlocked&&typeof unlocked==="object"?unlocked:{}}
+    check(statistics){
+        for(const item of ACHIEVEMENTS){
+            if(!this.unlocked[item.id]&&(statistics[item.stat]||0)>=item.target){
+                this.unlocked[item.id]=Date.now();
+                if(typeof game!=="undefined"&&game.ui?.toast)game.ui.toast("Достижение: "+item.name);
+            }
+        }
+    }
+    progress(item,statistics){return Math.min(1,(statistics[item.stat]||0)/item.target)}
+}
+
 class StatisticsManager{
 
-    constructor(data){
+    constructor(data,achievements){
+        this.achievements=achievements;
 
         this.data=data;
 
@@ -10641,6 +10682,7 @@ class StatisticsManager{
         }
 
         this.previousPosition=null;
+        this.achievements?.check(this.data);
     }
 
     add(name,count=1){
@@ -10650,6 +10692,7 @@ class StatisticsManager{
         }
 
         this.data[name]+=count;
+        this.achievements?.check(this.data);
     }
 
     updatePosition(position){
@@ -10713,6 +10756,8 @@ class SaveMigrationManager{
 
             statistics:{},
 
+            achievements:{},
+
             currentDimension:"overworld"
         };
     }
@@ -10763,6 +10808,7 @@ class SaveMigrationManager{
                 state[key]=defaults[key];
             }
         }
+        if(!state.achievements||typeof state.achievements!=="object"||Array.isArray(state.achievements))state.achievements={};
 
         if(isLegacy && data.changes){
 
@@ -12731,8 +12777,11 @@ class StructureManager{
 
         this.appliedChunks=new WeakSet();
 
+        this.achievements=new AchievementManager(state.achievements);
+
         this.statistics=new StatisticsManager(
-            state.statistics
+            state.statistics,
+            this.achievements
         );
 
         this.debug=false;
@@ -14683,12 +14732,16 @@ window.VoxelCraftAdventure={
 
         StatisticsManager,
 
+        AchievementManager,
+
         SaveMigrationManager,
 
         VillageNPCManager
     },
 
     rarity:RARITY,
+
+    achievements:ACHIEVEMENTS,
 
     lootTables:LOOT_TABLES,
 
@@ -14704,6 +14757,14 @@ window.VoxelCraftAdventure={
         return activeManager
             ?activeManager.state.statistics
             :null;
+    },
+
+    get achievementState(){
+        return activeManager?activeManager.achievements.unlocked:{};
+    },
+
+    get achievementStats(){
+        return activeManager?activeManager.state.statistics:{};
     },
 
     get discovered(){
@@ -15060,6 +15121,53 @@ window.VoxelCraftAdventure={
         return results;
     }
 };
+
+if(typeof document.createElement==="function"){
+    const toggle=document.getElementById("vcAchievementToggle");
+    const panel=document.getElementById("vcAchievementPanel");
+    const renderJournal=()=>{
+        panel.replaceChildren();
+        const title=document.createElement("h3");
+        title.textContent="Журнал приключений · достижения";
+        panel.appendChild(title);
+        const api=window.VoxelCraftAdventure;
+        const unlocked=api.achievementState;
+        const statistics=api.achievementStats;
+        const earned=api.achievements.filter(item=>unlocked[item.id]).length;
+        const count=document.createElement("p");
+        count.textContent=`Получено: ${earned} / ${api.achievements.length}`;
+        panel.appendChild(count);
+        for(const item of api.achievements){
+            const row=document.createElement("div");
+            row.className="vcAchievement"+(unlocked[item.id]?"":" locked");
+            const label=document.createElement("strong");
+            label.textContent=(unlocked[item.id]?"✓ ":"○ ")+item.name;
+            row.appendChild(label);
+            const description=document.createElement("div");
+            description.textContent=item.description;
+            row.appendChild(description);
+            const progress=document.createElement("progress");
+            progress.max=item.target;
+            progress.value=Math.min(item.target,statistics[item.stat]||0);
+            row.appendChild(progress);
+            const details=document.createElement("small");
+            details.textContent=`${Math.min(item.target,statistics[item.stat]||0)} / ${item.target}`;
+            row.appendChild(details);
+            panel.appendChild(row);
+        }
+    };
+    const toggleJournal=()=>{
+        panel.hidden=!panel.hidden;
+        if(!panel.hidden)renderJournal();
+    };
+    toggle.addEventListener("click",toggleJournal);
+    document.addEventListener("keydown",event=>{
+        if(event.code!=="KeyL"&&event.code!=="KeyJ")return;
+        if(["INPUT","SELECT","TEXTAREA"].includes(event.target?.tagName))return;
+        event.preventDefault();
+        toggleJournal();
+    });
+}
 
 console.info(
     "VoxelCraft Adventure "+

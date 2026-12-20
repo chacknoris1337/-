@@ -72,6 +72,15 @@ test('Adventure patch registers and preserves old/new generator versions', () =>
   const fresh = api.classes.SaveMigrationManager.migrate({ seed: 'fresh' });
   assert.equal(old.generatorVersion, 1);
   assert.equal(fresh.generatorVersion, 2);
+  assert.equal(Object.keys(fresh.achievements).length, 0);
+  assert.equal(api.achievements.length, 40);
+  const tracker = new api.classes.AchievementManager({});
+  tracker.check({ blocksMined: 25 });
+  assert.ok(tracker.unlocked.blocksMined_1);
+  assert.ok(tracker.unlocked.blocksMined_2);
+  assert.equal(Object.keys(tracker.unlocked).length, 2);
+  tracker.check({ blocksMined: 25 });
+  assert.equal(Object.keys(tracker.unlocked).length, 2, 'unlocked achievements must not be duplicated');
 });
 
 test('all structure templates are deterministic and grouped by chunk', () => {
