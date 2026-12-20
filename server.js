@@ -285,6 +285,11 @@ async function applyBlockUpdate(ws,msg){
   const knownChunk=room.changes[chunk],hasKnownBlock=knownChunk&&Object.prototype.hasOwnProperty.call(knownChunk,index);
   if(msg.previousId!==undefined&&(!Number.isInteger(msg.previousId)||msg.previousId<0||msg.previousId>MAX_BLOCK_ID))return rejectBlock(ws,msg,room,'Некорректный исходный ID блока');
   if(msg.previousId!==undefined&&hasKnownBlock&&knownChunk[index]!==msg.previousId)return rejectBlock(ws,msg,room,'Блок уже изменён другим игроком');
+  if(hasKnownBlock&&knownChunk[index]===id){
+    const unchanged={type:'block:update',actionId,x,y,z,id,player:peer.id,revision:room.revision};
+    if(actionId){peer.actionResults.set(actionId,{fingerprint,update:unchanged});while(peer.actionResults.size>128)peer.actionResults.delete(peer.actionResults.keys().next().value)}
+    return send(ws,unchanged);
+  }
   const newEdit=!room.editKeys.has(editKey);
   if(newEdit&&(room.editKeys.size>=MAX_EDITS_PER_ROOM||totalStoredEdits>=MAX_TOTAL_EDITS))return rejectBlock(ws,msg,room,'Достигнут лимит сохранённых изменений мира');
   let revision;

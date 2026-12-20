@@ -161,6 +161,10 @@ test('server replicates block changes and includes them in the next join snapsho
   const racedIndex=11+10*16+20*256;
   assert.equal(lateSnapshot.world.changes['0,0'][racedIndex],4);
   assert.equal(lateSnapshot.world.revision,2);
+  await new Promise(resolve=>setTimeout(resolve,25));
+  const noopAck=waitMessage(a,'block:update');
+  a.send(JSON.stringify({type:'block:update',actionId:'block-noop-00001',x:11,y:20,z:10,id:4,previousId:4}));
+  assert.equal((await noopAck).revision,2);
   const reusedIdError=waitMessage(a,'block:error');
   a.send(JSON.stringify({type:'block:update',actionId:'block-race-a0001',x:11,y:20,z:10,id:6,previousId:4}));
   const rejectedReuse=await reusedIdError;
