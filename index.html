@@ -805,3931 +805,7 @@ h2{
 
 <div id="vcAdventureDebug"></div>
 
-<script>
-(function(){
-"use strict";
 
-if(
-    typeof Game==="undefined" ||
-    typeof World==="undefined" ||
-    typeof ChunkManager==="undefined" ||
-    typeof game==="undefined"
-){
-    console.error(
-        "VoxelCraft Adventure: не найдены классы основной игры."
-    );
-    return;
-}
-
-if(window.VoxelCraftAdventure){
-    return;
-}
-
-const VERSION="2.0.1";
-
-const REGION_SIZE=128;
-
-const CHUNK_SIZE=16;
-
-const WORLD_HEIGHT=128;
-
-const SEA_LEVEL=42;
-
-const clampValue=(v,a,b)=>Math.max(a,Math.min(b,v));
-
-const floor=Math.floor;
-
-const coordinateKey=(x,y,z)=>x+","+y+","+z;
-
-const regionKey=(x,z)=>x+","+z;
-
-const BLOCK={
-    AIR:0,
-    GRASS:1,
-    DIRT:2,
-    STONE:3,
-    COBBLE:4,
-    SAND:5,
-    GRAVEL:6,
-    CLAY:7,
-    SNOW:8,
-    ICE:9,
-    WATER:10,
-    LAVA:11,
-    OAK:12,
-    PINE:13,
-    BIRCH:14,
-    LEAVES:15,
-    PINE_LEAVES:16,
-    PLANKS:17,
-    GLASS:18,
-    BRICKS:19,
-    STONE_BRICKS:20,
-    IRON_BLOCK:26,
-    GOLD_BLOCK:27,
-    CRYSTAL_BLOCK:28,
-    WORKBENCH:29,
-    FURNACE:30,
-    CHEST:31,
-    TORCH:32,
-    WOOL:33,
-    CACTUS:34,
-    FLOWERS:35,
-    GRASS_PLANT:36,
-    MUSHROOM:37,
-    OBSIDIAN:38,
-    BEDROCK:39,
-    SANDSTONE:40,
-    MOSS:41,
-    LANTERN:42,
-    DOOR:43,
-    LADDER:44,
-    TNT:45,
-    FARMLAND:46,
-    SPROUTS:47,
-    WHEAT:48,
-    OPEN_DOOR:49,
-    BOOKSHELF:104
-};
-
-function hashText(text){
-    let h=2166136261;
-
-    text=String(text);
-
-    for(let i=0;i<text.length;i++){
-        h^=text.charCodeAt(i);
-        h=Math.imul(h,16777619);
-    }
-
-    h^=h>>>16;
-    h=Math.imul(h,0x7feb352d);
-    h^=h>>>15;
-    h=Math.imul(h,0x846ca68b);
-    h^=h>>>16;
-
-    return h>>>0;
-}
-
-function makeRandom(seed){
-    let state=seed>>>0;
-
-    return function(){
-        state=(state+0x6D2B79F5)>>>0;
-
-        let t=state;
-
-        t=Math.imul(t^(t>>>15),t|1);
-
-        t^=t+Math.imul(t^(t>>>7),t|61);
-
-        return ((t^(t>>>14))>>>0)/4294967296;
-    };
-}
-
-function randomInteger(random,min,max){
-    return min+floor(random()*(max-min+1));
-}
-
-function pick(random,array){
-    return array[floor(random()*array.length)];
-}
-
-function chunkIndex(x,y,z){
-    return (x&15)+((z&15)<<4)+(y<<8);
-}
-
-function hasOwn(object,key){
-    return Object.prototype.hasOwnProperty.call(
-        object,key
-    );
-}
-
-class AdventureMessage{
-
-    constructor(){
-        this.element=document.getElementById(
-            "vcAdventureNotice"
-        );
-
-        this.title=this.element.querySelector("strong");
-
-        this.description=this.element.querySelector("small");
-
-        this.timer=0;
-    }
-
-    show(title,description="",duration=3200){
-
-        clearTimeout(this.timer);
-
-        this.title.textContent=title;
-
-        this.description.textContent=description;
-
-        this.element.classList.add("visible");
-
-        this.timer=setTimeout(()=>{
-
-            this.element.classList.remove("visible");
-
-        },duration);
-    }
-}
-
-class StatisticsManager{
-
-    constructor(data){
-
-        this.data=data;
-
-        const defaults={
-            discoveredStructures:0,
-            openedTreasureChests:0,
-            generatedStructures:0,
-            distanceTravelled:0,
-            enemiesDefeated:0,
-            blocksMined:0,
-            blocksPlaced:0,
-            deaths:0
-        };
-
-        for(const key of Object.keys(defaults)){
-
-            if(!Number.isFinite(this.data[key])){
-                this.data[key]=defaults[key];
-            }
-        }
-
-        this.previousPosition=null;
-    }
-
-    add(name,count=1){
-
-        if(!Number.isFinite(this.data[name])){
-            this.data[name]=0;
-        }
-
-        this.data[name]+=count;
-    }
-
-    updatePosition(position){
-
-        if(!position){
-            return;
-        }
-
-        if(this.previousPosition){
-
-            const dx=position.x-this.previousPosition.x;
-
-            const dy=position.y-this.previousPosition.y;
-
-            const dz=position.z-this.previousPosition.z;
-
-            const distance=Math.sqrt(
-                dx*dx+dy*dy+dz*dz
-            );
-
-            if(distance>0 && distance<12){
-
-                this.add(
-                    "distanceTravelled",
-                    distance
-                );
-            }
-        }
-
-        this.previousPosition={
-            x:position.x,
-            y:position.y,
-            z:position.z
-        };
-    }
-
-    resetPosition(){
-        this.previousPosition=null;
-    }
-}
-
-class SaveMigrationManager{
-
-    static create(){
-
-        return {
-            version:1,
-            generatorVersion:1,
-
-            structures:{},
-
-            protectedRegions:{},
-
-            discovered:{},
-
-            initializedChests:{},
-
-            openedChests:{},
-
-            statistics:{},
-
-            currentDimension:"overworld"
-        };
-    }
-
-    static migrate(data){
-
-        if(!data || typeof data!=="object"){
-
-            throw new Error(
-                "Повреждены данные игрового мира."
-            );
-        }
-
-        if(
-            data.adventure &&
-            Number(data.adventure.version)>1
-        ){
-            throw new Error(
-                "Мир создан в более новой версии дополнения."
-            );
-        }
-
-        const isLegacy=!data.adventure;
-
-        if(isLegacy){
-            data.adventure=this.create();
-        }
-
-        const state=data.adventure;
-
-        const defaults=this.create();
-
-        for(const key of Object.keys(defaults)){
-
-            if(
-                state[key]===undefined ||
-                state[key]===null
-            ){
-                state[key]=defaults[key];
-            }
-        }
-
-        if(isLegacy && data.changes){
-
-            for(const chunkName of Object.keys(data.changes)){
-
-                const changes=data.changes[chunkName];
-
-                if(
-                    !changes ||
-                    Object.keys(changes).length===0
-                ){
-                    continue;
-                }
-
-                const parts=chunkName.split(",");
-
-                const cx=Number(parts[0]);
-
-                const cz=Number(parts[1]);
-
-                if(
-                    !Number.isFinite(cx) ||
-                    !Number.isFinite(cz)
-                ){
-                    continue;
-                }
-
-                const rx=floor(
-                    cx*CHUNK_SIZE/REGION_SIZE
-                );
-
-                const rz=floor(
-                    cz*CHUNK_SIZE/REGION_SIZE
-                );
-
-                state.protectedRegions[
-                    regionKey(rx,rz)
-                ]=true;
-            }
-        }
-
-        if(isLegacy){
-
-            const containers=[
-                data.chests,
-                data.furnaces
-            ];
-
-            for(const container of containers){
-
-                if(!container){
-                    continue;
-                }
-
-                for(const position of Object.keys(container)){
-
-                    const parts=position.split(",");
-
-                    const x=Number(parts[0]);
-
-                    const z=Number(parts[2]);
-
-                    if(
-                        !Number.isFinite(x) ||
-                        !Number.isFinite(z)
-                    ){
-                        continue;
-                    }
-
-                    state.protectedRegions[
-                        regionKey(
-                            floor(x/REGION_SIZE),
-                            floor(z/REGION_SIZE)
-                        )
-                    ]=true;
-                }
-            }
-        }
-
-        state.version=1;
-
-        return state;
-    }
-}
-
-const RARITY=[
-    {
-        name:"Обычный",
-        color:"#ffffff",
-        weight:6000
-    },
-    {
-        name:"Необычный",
-        color:"#70e875",
-        weight:2500
-    },
-    {
-        name:"Редкий",
-        color:"#67caff",
-        weight:1000
-    },
-    {
-        name:"Эпический",
-        color:"#ce80ff",
-        weight:400
-    },
-    {
-        name:"Легендарный",
-        color:"#ffca50",
-        weight:90
-    },
-    {
-        name:"Мифический",
-        color:"#ff5656",
-        weight:10
-    }
-];
-
-class LootTable{
-
-    constructor(
-        minimum,
-        maximum,
-        entries,
-        bonusChance=0,
-        bonusEntries=[]
-    ){
-
-        this.minimum=minimum;
-
-        this.maximum=maximum;
-
-        this.entries=entries;
-
-        this.bonusChance=bonusChance;
-
-        this.bonusEntries=bonusEntries;
-    }
-
-    static entry(
-        id,
-        min,
-        max,
-        weight,
-        rarity=0
-    ){
-
-        return {
-            id,
-            min,
-            max,
-            weight,
-            rarity
-        };
-    }
-
-    weighted(random,entries){
-
-        let total=0;
-
-        for(const entry of entries){
-
-            total+=Math.max(0,entry.weight);
-        }
-
-        if(total<=0){
-            return null;
-        }
-
-        let value=random()*total;
-
-        for(const entry of entries){
-
-            value-=Math.max(0,entry.weight);
-
-            if(value<0){
-                return entry;
-            }
-        }
-
-        return entries[entries.length-1];
-    }
-
-    createStack(entry,random,registry){
-
-        const item=registry.get(entry.id);
-
-        if(!item){
-            return null;
-        }
-
-        const maximum=registry.max(entry.id);
-
-        const count=clampValue(
-            randomInteger(
-                random,
-                entry.min,
-                entry.max
-            ),
-            1,
-            maximum
-        );
-
-        const stack={
-            id:entry.id,
-            n:count
-        };
-
-        if(
-            Number.isFinite(item.durability) &&
-            item.durability>0
-        ){
-            stack.dur=item.durability;
-        }
-
-        if(
-            Number.isFinite(item.dur) &&
-            item.dur>0
-        ){
-            stack.dur=item.dur;
-        }
-
-        if(
-            entry.id>=70 &&
-            entry.id<=99 &&
-            stack.dur===undefined
-        ){
-
-            const material=floor(
-                (entry.id-70)/5
-            );
-
-            const durability=[
-                60,135,190,330,90,950
-            ];
-
-            stack.dur=durability[material];
-        }
-
-        return stack;
-    }
-
-    generate(seed,registry){
-
-        const random=makeRandom(seed);
-
-        const slots=new Array(27).fill(null);
-
-        const freeSlots=Array.from(
-            {length:27},
-            (_,i)=>i
-        );
-
-        const entries=this.entries.filter(entry=>{
-
-            return (
-                registry.get(entry.id) &&
-                entry.weight>0
-            );
-        });
-
-        const count=randomInteger(
-            random,
-            this.minimum,
-            this.maximum
-        );
-
-        const place=entry=>{
-
-            if(!entry || !freeSlots.length){
-                return;
-            }
-
-            const stack=this.createStack(
-                entry,
-                random,
-                registry
-            );
-
-            if(!stack){
-                return;
-            }
-
-            const slot=randomInteger(
-                random,
-                0,
-                freeSlots.length-1
-            );
-
-            const index=freeSlots.splice(
-                slot,1
-            )[0];
-
-            slots[index]=stack;
-        };
-
-        const available=entries.slice();
-
-        for(let i=0;i<count;i++){
-
-            if(!available.length){
-                break;
-            }
-
-            const entry=this.weighted(
-                random,
-                available
-            );
-
-            if(!entry){
-                break;
-            }
-
-            place(entry);
-
-            const index=available.indexOf(entry);
-
-            if(index>=0){
-                available.splice(index,1);
-            }
-        }
-
-        if(
-            random()<this.bonusChance &&
-            this.bonusEntries.length
-        ){
-
-            place(
-                this.weighted(
-                    random,
-                    this.bonusEntries.filter(
-                        entry=>registry.get(entry.id)
-                    )
-                )
-            );
-        }
-
-        return slots;
-    }
-}
-
-const E=LootTable.entry;
-
-const LOOT_TABLES={
-
-    cabin:new LootTable(
-        3,6,
-        [
-            E(17,4,14,35),
-            E(50,3,11,30),
-            E(56,1,5,24),
-            E(58,1,3,23),
-            E(32,2,8,30),
-            E(51,1,5,15),
-            E(63,2,7,16),
-            E(33,1,4,15),
-            E(70,1,1,8,1),
-            E(71,1,1,8,1)
-        ],
-        .12,
-        [
-            E(52,1,3,30,1),
-            E(75,1,1,20,1),
-            E(54,2,5,20,1)
-        ]
-    ),
-
-    hunter:new LootTable(
-        4,7,
-        [
-            E(60,1,5,28),
-            E(58,1,4,24),
-            E(32,3,10,25),
-            E(50,3,8,22),
-            E(56,1,4,20),
-            E(57,2,6,22),
-            E(51,2,5,18),
-            E(78,1,1,9,1),
-            E(76,1,1,9,1),
-            E(33,1,5,16)
-        ],
-        .18,
-        [
-            E(88,1,1,12,2),
-            E(52,2,4,24,1),
-            E(85,1,1,10,2)
-        ]
-    ),
-
-    tower:new LootTable(
-        4,8,
-        [
-            E(51,2,8,35),
-            E(52,1,5,22,1),
-            E(54,1,6,24,1),
-            E(53,1,3,9,2),
-            E(32,3,9,25),
-            E(58,1,4,20),
-            E(75,1,1,12,1),
-            E(78,1,1,11,1),
-            E(42,1,3,12,1),
-            E(44,2,8,18)
-        ],
-        .25,
-        [
-            E(55,1,2,12,2),
-            E(85,1,1,20,2),
-            E(88,1,1,18,2),
-            E(53,2,5,25,2)
-        ]
-    ),
-
-    ruins:new LootTable(
-        2,6,
-        [
-            E(4,3,14,32),
-            E(41,2,7,18),
-            E(51,1,6,28),
-            E(52,1,3,15,1),
-            E(54,1,5,19,1),
-            E(32,1,5,25),
-            E(53,1,2,8,2),
-            E(37,1,4,20),
-            E(42,1,2,10,1)
-        ],
-        .18,
-        [
-            E(55,1,2,15,2),
-            E(53,1,4,25,2),
-            E(38,1,4,12,2)
-        ]
-    ),
-
-    desert:new LootTable(
-        4,8,
-        [
-            E(53,1,5,25,2),
-            E(52,1,4,25,1),
-            E(54,2,6,24,1),
-            E(40,4,16,22),
-            E(32,2,8,25),
-            E(58,1,3,20),
-            E(45,1,3,12,1),
-            E(42,1,3,15,1),
-            E(55,1,2,6,2)
-        ],
-        .3,
-        [
-            E(55,1,3,18,2),
-            E(93,1,1,10,3),
-            E(27,1,1,5,3),
-            E(53,4,8,25,2)
-        ]
-    ),
-
-    snow:new LootTable(
-        3,7,
-        [
-            E(13,3,10,30),
-            E(33,2,6,25),
-            E(51,2,8,23),
-            E(32,3,9,28),
-            E(60,1,4,22),
-            E(58,1,5,22),
-            E(52,1,3,15,1),
-            E(76,1,1,10,1),
-            E(42,1,2,12,1)
-        ],
-        .15,
-        [
-            E(85,1,1,15,2),
-            E(88,1,1,12,2),
-            E(55,1,1,8,2)
-        ]
-    ),
-
-    circle:new LootTable(
-        2,5,
-        [
-            E(41,2,8,22),
-            E(37,2,6,26),
-            E(35,1,5,23),
-            E(53,1,3,12,2),
-            E(54,1,5,18,1),
-            E(38,1,3,12,2),
-            E(55,1,1,7,2)
-        ],
-        .22,
-        [
-            E(55,1,3,20,2),
-            E(38,3,6,25,2),
-            E(28,1,1,2,3)
-        ]
-    )
-};
-
-const STRUCTURE_NAMES={
-    cabin:"Заброшенная хижина",
-    hunter:"Дом охотника",
-    tower:"Старая сторожевая башня",
-    ruins:"Заросшие руины",
-    circle:"Древний каменный круг",
-    desert:"Пустынные руины",
-    snow:"Снежное убежище",
-    mountain:"Горная застава"
-};
-
-class StructureTemplate{
-
-    constructor(record){
-
-        this.record=record;
-
-        this.name=STRUCTURE_NAMES[record.type];
-
-        this.blocks=new Map();
-
-        this.chests=new Map();
-
-        this.foundationColumns=new Map();
-
-        this.rotation=record.rotation;
-
-        this.variant=record.variant;
-
-        this.random=makeRandom(
-            hashText(record.id+":architecture")
-        );
-    }
-
-    rotate(x,z){
-
-        switch(this.rotation){
-
-            case 1:
-                return [-z,x];
-
-            case 2:
-                return [-x,-z];
-
-            case 3:
-                return [z,-x];
-
-            default:
-                return [x,z];
-        }
-    }
-
-    position(x,y,z){
-
-        const p=this.rotate(x,z);
-
-        return [
-            this.record.x+p[0],
-            this.record.y+y,
-            this.record.z+p[1]
-        ];
-    }
-
-    set(x,y,z,id){
-
-        const p=this.position(x,y,z);
-
-        if(p[1]<1 || p[1]>=WORLD_HEIGHT){
-            return;
-        }
-
-        const key=coordinateKey(
-            p[0],p[1],p[2]
-        );
-
-        this.blocks.set(key,{
-            x:p[0],
-            y:p[1],
-            z:p[2],
-            id
-        });
-
-        if(id!==BLOCK.CHEST){
-            this.chests.delete(key);
-        }
-    }
-
-    fill(x1,y1,z1,x2,y2,z2,id){
-
-        for(let y=y1;y<=y2;y++){
-
-            for(let x=x1;x<=x2;x++){
-
-                for(let z=z1;z<=z2;z++){
-
-                    this.set(x,y,z,id);
-                }
-            }
-        }
-    }
-
-    foundation(x,z,material){
-
-        const p=this.position(x,0,z);
-
-        this.foundationColumns.set(
-            regionKey(p[0],p[2]),
-            {
-                x:p[0],
-                y:p[1],
-                z:p[2],
-                id:material
-            }
-        );
-    }
-
-    floor(x1,z1,x2,z2,material,support){
-
-        for(let x=x1;x<=x2;x++){
-
-            for(let z=z1;z<=z2;z++){
-
-                this.set(x,0,z,material);
-
-                this.foundation(
-                    x,z,support
-                );
-            }
-        }
-    }
-
-    chest(x,y,z,table){
-
-        const p=this.position(x,y,z);
-
-        this.set(x,y,z,BLOCK.CHEST);
-
-        this.chests.set(
-            coordinateKey(
-                p[0],p[1],p[2]
-            ),
-            table
-        );
-    }
-
-    clear(x1,z1,x2,z2,height){
-
-        this.fill(
-            x1,1,z1,
-            x2,height,z2,
-            BLOCK.AIR
-        );
-    }
-
-    compile(){
-
-        const chunks=new Map();
-
-        const getChunk=(x,z)=>{
-
-            const name=regionKey(
-                floor(x/16),
-                floor(z/16)
-            );
-
-            if(!chunks.has(name)){
-
-                chunks.set(name,{
-                    blocks:[],
-                    foundations:[]
-                });
-            }
-
-            return chunks.get(name);
-        };
-
-        for(const block of this.blocks.values()){
-
-            getChunk(
-                block.x,
-                block.z
-            ).blocks.push(block);
-        }
-
-        for(const column of this.foundationColumns.values()){
-
-            getChunk(
-                column.x,
-                column.z
-            ).foundations.push(column);
-        }
-
-        return {
-            chunks,
-            chests:this.chests,
-            record:this.record,
-            name:this.name
-        };
-    }
-}
-
-class StructureGenerator{
-
-    constructor(generator){
-
-        this.generator=generator;
-    }
-
-    build(record){
-
-        const template=new StructureTemplate(
-            record
-        );
-
-        switch(record.type){
-
-            case "cabin":
-                this.house(template,false,false);
-                break;
-
-            case "hunter":
-                this.house(template,true,false);
-                break;
-
-            case "snow":
-                this.house(template,false,true);
-                break;
-
-            case "tower":
-                this.tower(template,false);
-                break;
-
-            case "mountain":
-                this.tower(template,true);
-                break;
-
-            case "ruins":
-                this.ruins(template);
-                break;
-
-            case "circle":
-                this.circle(template);
-                break;
-
-            case "desert":
-                this.desert(template);
-                break;
-
-            default:
-                throw new Error(
-                    "Неизвестный тип структуры: "+
-                    record.type
-                );
-        }
-
-        return template.compile();
-    }
-
-    house(t,hunter,snow){
-
-        const w=hunter?5:4;
-
-        const d=hunter?4:3;
-
-        const log=snow
-            ?BLOCK.PINE
-            :t.variant===1
-                ?BLOCK.BIRCH
-                :BLOCK.OAK;
-
-        const foundation=snow
-            ?BLOCK.STONE_BRICKS
-            :BLOCK.COBBLE;
-
-        const roof=snow
-            ?BLOCK.SNOW
-            :t.variant===2
-                ?BLOCK.COBBLE
-                :BLOCK.PLANKS;
-
-        t.clear(
-            -w-1,-d-1,
-            w+1,d+1,
-            9
-        );
-
-        t.floor(
-            -w,-d,w,d,
-            BLOCK.PLANKS,
-            foundation
-        );
-
-        for(let y=1;y<=4;y++){
-
-            for(let x=-w;x<=w;x++){
-
-                t.set(
-                    x,y,-d,
-                    BLOCK.PLANKS
-                );
-
-                t.set(
-                    x,y,d,
-                    BLOCK.PLANKS
-                );
-            }
-
-            for(let z=-d;z<=d;z++){
-
-                t.set(
-                    -w,y,z,
-                    BLOCK.PLANKS
-                );
-
-                t.set(
-                    w,y,z,
-                    BLOCK.PLANKS
-                );
-            }
-
-            for(const x of [-w,w]){
-
-                for(const z of [-d,d]){
-
-                    t.set(x,y,z,log);
-                }
-            }
-        }
-
-        for(const x of [-2,2]){
-
-            t.set(x,2,-d,BLOCK.GLASS);
-
-            t.set(x,3,-d,BLOCK.GLASS);
-
-            t.set(x,2,d,BLOCK.GLASS);
-
-            t.set(x,3,d,BLOCK.GLASS);
-        }
-
-        for(const x of [-w,w]){
-
-            t.set(x,2,-1,BLOCK.GLASS);
-
-            t.set(x,2,0,BLOCK.GLASS);
-
-            t.set(x,3,-1,BLOCK.GLASS);
-
-            t.set(x,3,0,BLOCK.GLASS);
-        }
-
-        t.set(0,1,-d,BLOCK.DOOR);
-
-        t.set(0,2,-d,BLOCK.AIR);
-
-        t.set(0,3,-d,log);
-
-        t.floor(
-            -1,-d-1,1,-d-1,
-            BLOCK.PLANKS,
-            foundation
-        );
-
-        t.set(-1,1,-d-1,log);
-
-        t.set(1,1,-d-1,log);
-
-        t.set(-1,2,-d-1,BLOCK.LANTERN);
-
-        t.set(1,2,-d-1,BLOCK.LANTERN);
-
-        for(let z=-d-1;z<=d+1;z++){
-
-            const height=5+floor(
-                (d+1-Math.abs(z))/2
-            );
-
-            for(let x=-w-1;x<=w+1;x++){
-
-                t.set(x,height,z,roof);
-            }
-
-            for(const x of [-w,w]){
-
-                for(let y=5;y<height;y++){
-
-                    t.set(x,y,z,log);
-                }
-            }
-        }
-
-        t.set(
-            -w+1,1,d-1,
-            BLOCK.WORKBENCH
-        );
-
-        t.set(
-            -w+2,1,d-1,
-            BLOCK.FURNACE
-        );
-
-        const chimneyX=-w+2;
-
-        for(let y=2;y<=8;y++){
-
-            t.set(
-                chimneyX,y,d-1,
-                BLOCK.BRICKS
-            );
-        }
-
-        t.chest(
-            w-1,
-            1,
-            d-1,
-            snow?"snow":hunter?"hunter":"cabin"
-        );
-
-        t.set(
-            w-2,1,d-1,
-            BLOCK.BOOKSHELF
-        );
-
-        t.set(
-            w-2,2,d-1,
-            BLOCK.BOOKSHELF
-        );
-
-        t.set(
-            -2,1,0,
-            BLOCK.OAK
-        );
-
-        t.set(
-            -2,2,0,
-            BLOCK.PLANKS
-        );
-
-        t.set(
-            -2,3,0,
-            BLOCK.TORCH
-        );
-
-        t.set(
-            -2,1,1,
-            BLOCK.PLANKS
-        );
-
-        t.set(
-            w-1,1,-1,
-            BLOCK.WOOL
-        );
-
-        t.set(
-            w-1,1,0,
-            BLOCK.WOOL
-        );
-
-        t.set(
-            w-1,1,1,
-            log
-        );
-
-        if(hunter){
-
-            t.set(
-                -w+1,1,-d+1,
-                BLOCK.WORKBENCH
-            );
-
-            t.set(
-                -w+1,2,-d+1,
-                BLOCK.LANTERN
-            );
-
-            for(let z=-2;z<=2;z++){
-
-                t.set(
-                    w+1,0,z,
-                    BLOCK.COBBLE
-                );
-
-                t.foundation(
-                    w+1,z,
-                    BLOCK.COBBLE
-                );
-            }
-        }
-
-        if(t.variant===2 && !snow){
-
-            t.set(
-                w,3,d-1,
-                BLOCK.AIR
-            );
-
-            t.set(
-                w,4,d-1,
-                BLOCK.AIR
-            );
-
-            t.set(
-                w-1,5,d,
-                BLOCK.AIR
-            );
-
-            t.set(
-                -w+1,1,1,
-                BLOCK.MUSHROOM
-            );
-
-            t.set(
-                -w+1,1,2,
-                BLOCK.MUSHROOM
-            );
-        }
-    }
-
-    tower(t,mountain){
-
-        const r=mountain?4:3;
-
-        const height=mountain
-            ?13+t.variant
-            :10+t.variant;
-
-        const wall=mountain
-            ?BLOCK.STONE_BRICKS
-            :BLOCK.COBBLE;
-
-        t.clear(
-            -r,-r,r,r,
-            height+3
-        );
-
-        t.floor(
-            -r,-r,r,r,
-            BLOCK.STONE_BRICKS,
-            BLOCK.COBBLE
-        );
-
-        for(let y=1;y<=height;y++){
-
-            for(let x=-r;x<=r;x++){
-
-                for(let z=-r;z<=r;z++){
-
-                    if(
-                        Math.abs(x)!==r &&
-                        Math.abs(z)!==r
-                    ){
-                        continue;
-                    }
-
-                    let material=wall;
-
-                    if(
-                        !mountain &&
-                        t.random()<.18
-                    ){
-                        material=BLOCK.MOSS;
-                    }
-
-                    t.set(
-                        x,y,z,
-                        material
-                    );
-                }
-            }
-        }
-
-        t.set(0,1,-r,BLOCK.DOOR);
-
-        t.set(0,2,-r,BLOCK.AIR);
-
-        for(let y=3;y<height;y+=4){
-
-            for(const x of [-r,r]){
-
-                t.set(x,y,0,BLOCK.AIR);
-
-                t.set(x,y+1,0,BLOCK.AIR);
-            }
-
-            t.set(0,y,r,BLOCK.AIR);
-
-            t.set(0,y+1,r,BLOCK.AIR);
-        }
-
-        const floors=[];
-
-        for(let y=4;y<height;y+=4){
-            floors.push(y);
-        }
-
-        floors.push(height);
-
-        for(const y of floors){
-
-            t.fill(
-                -r+1,y,-r+1,
-                r-1,y,r-1,
-                BLOCK.PLANKS
-            );
-
-            t.set(
-                -r+1,y,r-1,
-                BLOCK.AIR
-            );
-
-            t.set(
-                0,y+1,r-1,
-                BLOCK.TORCH
-            );
-        }
-
-        for(let y=1;y<=height+1;y++){
-
-            t.set(
-                -r+1,y,r-1,
-                BLOCK.LADDER
-            );
-        }
-
-        for(let x=-r;x<=r;x++){
-
-            for(let z=-r;z<=r;z++){
-
-                if(
-                    Math.abs(x)!==r &&
-                    Math.abs(z)!==r
-                ){
-                    continue;
-                }
-
-                t.set(
-                    x,height+1,z,
-                    BLOCK.STONE_BRICKS
-                );
-
-                if((x+z)%2===0){
-
-                    t.set(
-                        x,height+2,z,
-                        BLOCK.STONE_BRICKS
-                    );
-                }
-            }
-        }
-
-        t.set(
-            r-1,1,r-1,
-            BLOCK.WORKBENCH
-        );
-
-        t.set(
-            r-2,1,r-1,
-            BLOCK.FURNACE
-        );
-
-        t.set(
-            r-1,1,-r+1,
-            BLOCK.BOOKSHELF
-        );
-
-        t.set(
-            r-1,2,-r+1,
-            BLOCK.BOOKSHELF
-        );
-
-        t.chest(
-            r-1,
-            1,
-            0,
-            "tower"
-        );
-
-        t.chest(
-            r-1,
-            height+1,
-            r-1,
-            "tower"
-        );
-
-        for(const x of [-r,r]){
-
-            for(const z of [-r,r]){
-
-                t.set(
-                    x,height+3,z,
-                    BLOCK.LANTERN
-                );
-            }
-        }
-
-        if(mountain){
-
-            t.floor(
-                -2,-r-3,
-                2,-r-1,
-                BLOCK.STONE_BRICKS,
-                BLOCK.COBBLE
-            );
-
-            for(const x of [-2,2]){
-
-                t.set(
-                    x,1,-r-3,
-                    BLOCK.STONE_BRICKS
-                );
-
-                t.set(
-                    x,2,-r-3,
-                    BLOCK.LANTERN
-                );
-            }
-        }
-    }
-
-    ruins(t){
-
-        const w=5+t.variant;
-
-        const d=5;
-
-        t.clear(
-            -w,-d,w,d,
-            7
-        );
-
-        for(let x=-w;x<=w;x++){
-
-            for(let z=-d;z<=d;z++){
-
-                if(
-                    t.random()<.16 &&
-                    Math.abs(x)<w &&
-                    Math.abs(z)<d
-                ){
-                    continue;
-                }
-
-                const floorMaterial=t.random()<.4
-                    ?BLOCK.MOSS
-                    :BLOCK.STONE_BRICKS;
-
-                t.set(
-                    x,0,z,
-                    floorMaterial
-                );
-
-                t.foundation(
-                    x,z,
-                    BLOCK.COBBLE
-                );
-            }
-        }
-
-        for(let x=-w;x<=w;x++){
-
-            for(let z=-d;z<=d;z++){
-
-                if(
-                    Math.abs(x)!==w &&
-                    Math.abs(z)!==d
-                ){
-                    continue;
-                }
-
-                if(
-                    z===-d &&
-                    Math.abs(x)<=1
-                ){
-                    continue;
-                }
-
-                const h=randomInteger(
-                    t.random,0,5
-                );
-
-                for(let y=1;y<=h;y++){
-
-                    t.set(
-                        x,y,z,
-                        t.random()<.45
-                            ?BLOCK.MOSS
-                            :BLOCK.STONE_BRICKS
-                    );
-                }
-
-                if(
-                    h>0 &&
-                    t.random()<.32
-                ){
-
-                    t.set(
-                        x,h+1,z,
-                        BLOCK.LEAVES
-                    );
-                }
-            }
-        }
-
-        for(const x of [-3,3]){
-
-            for(const z of [-3,3]){
-
-                const h=randomInteger(
-                    t.random,2,6
-                );
-
-                t.set(
-                    x,0,z,
-                    BLOCK.STONE_BRICKS
-                );
-
-                t.foundation(
-                    x,z,
-                    BLOCK.COBBLE
-                );
-
-                t.fill(
-                    x,1,z,
-                    x,h,z,
-                    BLOCK.MOSS
-                );
-
-                t.set(
-                    x,h+1,z,
-                    BLOCK.STONE_BRICKS
-                );
-            }
-        }
-
-        t.fill(
-            -1,0,1,
-            1,0,3,
-            BLOCK.STONE_BRICKS
-        );
-
-        t.fill(
-            -1,1,2,
-            1,1,3,
-            BLOCK.MOSS
-        );
-
-        t.chest(
-            0,2,2,
-            "ruins"
-        );
-
-        t.set(
-            -1,2,2,
-            BLOCK.TORCH
-        );
-
-        t.set(
-            1,2,2,
-            BLOCK.TORCH
-        );
-
-        for(let i=0;i<10;i++){
-
-            const x=randomInteger(
-                t.random,-w+1,w-1
-            );
-
-            const z=randomInteger(
-                t.random,-d+1,d-1
-            );
-
-            if(
-                Math.abs(x)<=1 ||
-                Math.abs(z)<=1
-            ){
-                continue;
-            }
-
-            const p=t.position(x,1,z);
-
-            const existing=t.blocks.get(
-                coordinateKey(
-                    p[0],p[1],p[2]
-                )
-            );
-
-            if(existing && existing.id===BLOCK.AIR){
-
-                t.set(
-                    x,1,z,
-                    t.random()<.5
-                        ?BLOCK.MUSHROOM
-                        :BLOCK.GRASS_PLANT
-                );
-            }
-        }
-    }
-
-    circle(t){
-
-        const radius=6+t.variant;
-
-        t.clear(
-            -radius-1,
-            -radius-1,
-            radius+1,
-            radius+1,
-            8
-        );
-
-        for(let x=-radius-1;x<=radius+1;x++){
-
-            for(let z=-radius-1;z<=radius+1;z++){
-
-                const distance=Math.sqrt(
-                    x*x+z*z
-                );
-
-                if(distance>radius+1){
-                    continue;
-                }
-
-                if(
-                    Math.abs(distance-radius)<.6 ||
-                    distance<2.6
-                ){
-
-                    t.set(
-                        x,0,z,
-                        t.random()<.6
-                            ?BLOCK.MOSS
-                            :BLOCK.STONE_BRICKS
-                    );
-
-                }else{
-
-                    t.set(
-                        x,0,z,
-                        BLOCK.GRASS
-                    );
-                }
-
-                t.foundation(
-                    x,z,
-                    BLOCK.DIRT
-                );
-            }
-        }
-
-        const pillars=10+t.variant*2;
-
-        for(let i=0;i<pillars;i++){
-
-            const angle=i/pillars*Math.PI*2;
-
-            const x=Math.round(
-                Math.cos(angle)*radius
-            );
-
-            const z=Math.round(
-                Math.sin(angle)*radius
-            );
-
-            const h=randomInteger(
-                t.random,3,6
-            );
-
-            t.fill(
-                x,1,z,
-                x,h,z,
-                BLOCK.STONE_BRICKS
-            );
-
-            t.set(
-                x,h,z,
-                BLOCK.MOSS
-            );
-
-            if(i%3===0){
-
-                t.set(
-                    x,h+1,z,
-                    BLOCK.LANTERN
-                );
-            }
-        }
-
-        t.fill(
-            -1,1,-1,
-            1,1,1,
-            BLOCK.STONE_BRICKS
-        );
-
-        t.set(
-            0,2,0,
-            BLOCK.OBSIDIAN
-        );
-
-        t.set(
-            0,3,0,
-            BLOCK.LANTERN
-        );
-
-        t.chest(
-            0,2,1,
-            "circle"
-        );
-
-        for(const x of [-1,1]){
-
-            t.set(
-                x,2,-1,
-                BLOCK.MUSHROOM
-            );
-        }
-    }
-
-    desert(t){
-
-        const r=7+t.variant;
-
-        t.clear(
-            -r-1,-r-1,
-            r+1,r+1,
-            12
-        );
-
-        t.floor(
-            -r,-r,r,r,
-            BLOCK.SANDSTONE,
-            BLOCK.SANDSTONE
-        );
-
-        for(let layer=0;layer<5;layer++){
-
-            const width=r-layer;
-
-            for(let x=-width;x<=width;x++){
-
-                for(let z=-width;z<=width;z++){
-
-                    t.set(
-                        x,layer+1,z,
-                        BLOCK.SANDSTONE
-                    );
-                }
-            }
-        }
-
-        t.fill(
-            -3,1,-3,
-            3,3,3,
-            BLOCK.AIR
-        );
-
-        t.fill(
-            -1,1,-r,
-            1,3,-3,
-            BLOCK.AIR
-        );
-
-        t.fill(
-            -1,4,-r,
-            1,4,-3,
-            BLOCK.SANDSTONE
-        );
-
-        for(const x of [-2,2]){
-
-            t.fill(
-                x,1,-r,
-                x,6,-r,
-                BLOCK.SANDSTONE
-            );
-
-            t.set(
-                x,7,-r,
-                BLOCK.LANTERN
-            );
-
-            t.set(
-                x,3,-r,
-                BLOCK.BRICKS
-            );
-        }
-
-        for(const x of [-r,r]){
-
-            for(const z of [-r,r]){
-
-                t.fill(
-                    x,1,z,
-                    x,7,z,
-                    BLOCK.SANDSTONE
-                );
-
-                t.set(
-                    x,4,z,
-                    BLOCK.BRICKS
-                );
-
-                t.set(
-                    x,8,z,
-                    BLOCK.LANTERN
-                );
-            }
-        }
-
-        t.set(
-            0,0,0,
-            BLOCK.GOLD_BLOCK
-        );
-
-        for(const x of [-2,2]){
-
-            for(const z of [-2,2]){
-
-                t.set(
-                    x,0,z,
-                    BLOCK.BRICKS
-                );
-
-                t.set(
-                    x,1,z,
-                    BLOCK.SANDSTONE
-                );
-
-                t.set(
-                    x,2,z,
-                    BLOCK.TORCH
-                );
-            }
-        }
-
-        t.chest(
-            -1,1,3,
-            "desert"
-        );
-
-        t.chest(
-            1,1,3,
-            "desert"
-        );
-
-        t.set(
-            0,1,3,
-            BLOCK.SANDSTONE
-        );
-
-        t.set(
-            0,2,3,
-            BLOCK.LANTERN
-        );
-
-        t.fill(
-            -1,6,-1,
-            1,6,1,
-            BLOCK.SANDSTONE
-        );
-
-        t.set(
-            0,7,0,
-            BLOCK.LANTERN
-        );
-    }
-}
-
-class StructureManager{
-
-    constructor(
-        application,
-        state,
-        data
-    ){
-
-        this.app=application;
-
-        this.state=state;
-
-        this.seed=String(data.seed);
-
-        this.worldType=data.type||"normal";
-
-        this.world=null;
-
-        this.generator=null;
-
-        this.builder=null;
-
-        this.cache=new Map();
-
-        this.templateCache=new Map();
-
-        this.appliedChunks=new WeakSet();
-
-        this.statistics=new StatisticsManager(
-            state.statistics
-        );
-
-        this.debug=false;
-
-        this.lastCheck=0;
-
-        this.lastDebugCheck=0;
-
-        this.message=new AdventureMessage();
-
-        this.spawnPosition=Array.isArray(
-            data.player?.pos
-        )?data.player.pos:null;
-    }
-
-    connect(world){
-
-        if(!world){
-            return false;
-        }
-
-        if(
-            this.world===world &&
-            this.generator
-        ){
-            return true;
-        }
-
-        const generator=[
-            world.generator,
-            world.gen,
-            world.worldGenerator
-        ].find(
-            candidate=>
-                candidate &&
-                typeof candidate.terrain==="function"
-        );
-
-        if(!generator){
-            return false;
-        }
-
-        this.world=world;
-
-        this.generator=generator;
-
-        this.builder=new StructureGenerator(
-            generator
-        );
-
-        return true;
-    }
-
-    cachePut(cache,key,value,limit){
-
-        if(cache.has(key)){
-            cache.delete(key);
-        }
-
-        cache.set(key,value);
-
-        while(cache.size>limit){
-
-            const oldest=cache.keys().next().value;
-
-            cache.delete(oldest);
-        }
-
-        return value;
-    }
-
-    biomeCategory(terrain){
-
-        const name=String(
-            terrain.biome||""
-        ).toLowerCase();
-
-        if(
-            terrain.h<SEA_LEVEL-2 ||
-            /ocean|океан/.test(name)
-        ){
-            return "ocean";
-        }
-
-        if(
-            /desert|пустын/.test(name) ||
-            terrain.top===BLOCK.SAND &&
-            terrain.h>SEA_LEVEL+2
-        ){
-            return "desert";
-        }
-
-        if(
-            /snow|снег|тундр|ледян/.test(name) ||
-            terrain.top===BLOCK.SNOW
-        ){
-            return "snow";
-        }
-
-        if(
-            /mount|горн|горы/.test(name) ||
-            terrain.h>=75
-        ){
-            return "mountain";
-        }
-
-        if(/swamp|болот/.test(name)){
-            return "swamp";
-        }
-
-        if(
-            /forest|лес|тайг|pine/.test(name)
-        ){
-            return "forest";
-        }
-
-        return "plains";
-    }
-
-    selectType(random,biome){
-
-        switch(biome){
-
-            case "desert":
-
-                return pick(random,[
-                    "desert",
-                    "desert",
-                    "ruins",
-                    "tower"
-                ]);
-
-            case "forest":
-
-                return pick(random,[
-                    "cabin",
-                    "cabin",
-                    "hunter",
-                    "circle",
-                    "ruins"
-                ]);
-
-            case "snow":
-
-                return pick(random,[
-                    "snow",
-                    "snow",
-                    "tower",
-                    "mountain"
-                ]);
-
-            case "mountain":
-
-                return pick(random,[
-                    "mountain",
-                    "mountain",
-                    "tower",
-                    "ruins"
-                ]);
-
-            case "swamp":
-
-                return pick(random,[
-                    "cabin",
-                    "ruins",
-                    "circle"
-                ]);
-
-            case "plains":
-
-                return pick(random,[
-                    "cabin",
-                    "hunter",
-                    "tower",
-                    "ruins",
-                    "circle"
-                ]);
-
-            default:
-
-                return null;
-        }
-    }
-
-    inspectTerrain(x,z,radius,type){
-
-        let lowest=Infinity;
-
-        let highest=-Infinity;
-
-        const heights=[];
-
-        let wet=0;
-
-        const step=2;
-
-        for(let dx=-radius;dx<=radius;dx+=step){
-
-            for(let dz=-radius;dz<=radius;dz+=step){
-
-                const terrain=this.generator.terrain(
-                    x+dx,
-                    z+dz
-                );
-
-                if(
-                    !terrain ||
-                    !Number.isFinite(terrain.h)
-                ){
-                    return null;
-                }
-
-                const h=floor(terrain.h);
-
-                lowest=Math.min(lowest,h);
-
-                highest=Math.max(highest,h);
-
-                heights.push(h);
-
-                if(h<=SEA_LEVEL){
-                    wet++;
-                }
-            }
-        }
-
-        if(heights.length===0){
-            return null;
-        }
-
-        const maxDifference=type==="mountain"
-            ?8
-            :type==="tower"
-                ?5
-                :type==="ruins"
-                    ?5
-                    :4;
-
-        if(highest-lowest>maxDifference){
-            return null;
-        }
-
-        if(
-            wet/heights.length>.12 &&
-            type!=="mountain"
-        ){
-            return null;
-        }
-
-        heights.sort((a,b)=>a-b);
-
-        const median=heights[
-            floor(heights.length/2)
-        ];
-
-        const y=Math.max(
-            SEA_LEVEL+1,
-            Math.min(
-                highest,
-                median+1
-            )
-        );
-
-        if(
-            y<4 ||
-            y>WORLD_HEIGHT-20
-        ){
-            return null;
-        }
-
-        return {
-            y,
-            lowest,
-            highest
-        };
-    }
-
-    createRecord(rx,rz){
-
-        const name=regionKey(rx,rz);
-
-        if(
-            this.state.protectedRegions[name]
-        ){
-            return null;
-        }
-
-        if(
-            hasOwn(this.state.structures,name)
-        ){
-            return this.state.structures[name];
-        }
-
-        const seed=hashText(
-            this.seed+
-            ":structure-region:"+
-            rx+":"+rz
-        );
-
-        const random=makeRandom(seed);
-
-        if(random()>.86){
-            return null;
-        }
-
-        for(let attempt=0;attempt<6;attempt++){
-
-            const x=rx*REGION_SIZE+
-                randomInteger(
-                    random,22,105
-                );
-
-            const z=rz*REGION_SIZE+
-                randomInteger(
-                    random,22,105
-                );
-
-            const terrain=this.generator.terrain(
-                x,z
-            );
-
-            if(!terrain){
-                continue;
-            }
-
-            const biome=this.biomeCategory(
-                terrain
-            );
-
-            const type=this.selectType(
-                random,
-                biome
-            );
-
-            if(!type){
-                continue;
-            }
-
-            const variant=randomInteger(
-                random,0,2
-            );
-
-            const rotation=randomInteger(
-                random,0,3
-            );
-
-            const radius=type==="desert"
-                ?11
-                :type==="circle"
-                    ?10
-                    :type==="ruins"
-                        ?8
-                        :7;
-
-            const surface=this.inspectTerrain(
-                x,z,radius,type
-            );
-
-            if(!surface){
-                continue;
-            }
-
-            if(this.spawnPosition){
-
-                const dx=x-this.spawnPosition[0];
-
-                const dz=z-this.spawnPosition[2];
-
-                if(
-                    dx*dx+dz*dz<
-                    (radius+5)*(radius+5)
-                ){
-                    continue;
-                }
-            }
-
-            return {
-                id:hashText(
-                    this.seed+
-                    ":site:"+
-                    rx+":"+rz+
-                    ":"+attempt
-                ).toString(36)+
-                "-"+rx+"-"+rz,
-
-                rx,
-                rz,
-
-                x,
-                y:surface.y,
-                z,
-
-                type,
-                biome,
-                variant,
-                rotation,
-                radius,
-
-                version:1
-            };
-        }
-
-        return null;
-    }
-
-    record(rx,rz){
-
-        const key=regionKey(rx,rz);
-
-        if(this.cache.has(key)){
-            return this.cache.get(key);
-        }
-
-        const result=this.createRecord(
-            rx,rz
-        );
-
-        return this.cachePut(
-            this.cache,
-            key,
-            result,
-            256
-        );
-    }
-
-    template(record){
-
-        const key=record.id;
-
-        if(this.templateCache.has(key)){
-
-            return this.templateCache.get(key);
-        }
-
-        return this.cachePut(
-            this.templateCache,
-            key,
-            this.builder.build(record),
-            40
-        );
-    }
-
-    remember(record){
-
-        const key=regionKey(
-            record.rx,
-            record.rz
-        );
-
-        if(
-            !hasOwn(this.state.structures,key)
-        ){
-
-            this.state.structures[key]=record;
-
-            this.statistics.add(
-                "generatedStructures"
-            );
-        }
-    }
-
-    changed(changes,index){
-
-        if(!changes){
-            return false;
-        }
-
-        if(changes instanceof Map){
-            return changes.has(index);
-        }
-
-        return hasOwn(changes,index);
-    }
-
-    initializeChest(key,tableName){
-
-        if(
-            this.state.initializedChests[key]
-        ){
-            return;
-        }
-
-        if(
-            !this.world.chests ||
-            typeof this.world.chests!=="object"
-        ){
-            return;
-        }
-
-        if(
-            hasOwn(this.world.chests,key)
-        ){
-
-            this.state.initializedChests[key]=true;
-
-            return;
-        }
-
-        const table=LOOT_TABLES[tableName];
-
-        if(!table){
-            return;
-        }
-
-        const seed=hashText(
-            this.seed+
-            ":loot:"+
-            key+
-            ":"+tableName
-        );
-
-        const content=table.generate(
-            seed,
-            this.app.reg
-        );
-
-        this.world.chests[key]=content;
-
-        this.state.initializedChests[key]=true;
-    }
-
-    isFoundationGround(id){
-
-        return (
-            id!==BLOCK.AIR &&
-            id!==BLOCK.WATER &&
-            id!==BLOCK.LAVA &&
-            id!==BLOCK.LEAVES &&
-            id!==BLOCK.PINE_LEAVES &&
-            id!==BLOCK.GRASS_PLANT &&
-            id!==BLOCK.FLOWERS &&
-            id!==BLOCK.MUSHROOM &&
-            id!==BLOCK.OAK &&
-            id!==BLOCK.PINE &&
-            id!==BLOCK.BIRCH
-        );
-    }
-
-    apply(chunk,cx,cz){
-
-        if(
-            !chunk ||
-            !chunk.data ||
-            chunk.data.length<32768 ||
-            this.appliedChunks.has(chunk)
-        ){
-            return false;
-        }
-
-        if(
-            !this.generator ||
-            !this.builder ||
-            !this.world
-        ){
-            return false;
-        }
-
-        const rx=floor(
-            cx*16/REGION_SIZE
-        );
-
-        const rz=floor(
-            cz*16/REGION_SIZE
-        );
-
-        const record=this.record(
-            rx,rz
-        );
-
-        if(!record){
-
-            this.appliedChunks.add(chunk);
-
-            return false;
-        }
-
-        const minX=cx*16;
-        const maxX=minX+15;
-
-        const minZ=cz*16;
-        const maxZ=minZ+15;
-
-        const radius=record.radius+1;
-
-        if(
-            record.x+radius<minX ||
-            record.x-radius>maxX ||
-            record.z+radius<minZ ||
-            record.z-radius>maxZ
-        ){
-
-            this.appliedChunks.add(chunk);
-
-            return false;
-        }
-
-        const template=this.template(
-            record
-        );
-
-        const name=regionKey(cx,cz);
-
-        const section=template.chunks.get(
-            name
-        );
-
-        if(!section){
-
-            this.appliedChunks.add(chunk);
-
-            return false;
-        }
-
-        const changes=this.world.changes?.[name];
-
-        const columns=new Set();
-
-        let modified=false;
-
-        const write=(x,y,z,id)=>{
-
-            if(
-                y<=0 ||
-                y>=WORLD_HEIGHT
-            ){
-                return false;
-            }
-
-            const index=chunkIndex(
-                x,y,z
-            );
-
-            if(
-                this.changed(changes,index)
-            ){
-                return false;
-            }
-
-            const previous=chunk.data[index];
-
-            if(
-                previous===BLOCK.BEDROCK
-            ){
-                return false;
-            }
-
-            if(
-                previous===BLOCK.CHEST &&
-                id!==BLOCK.CHEST
-            ){
-
-                const chestKey=coordinateKey(
-                    x,y,z
-                );
-
-                if(
-                    this.world.chests &&
-                    hasOwn(
-                        this.world.chests,
-                        chestKey
-                    )
-                ){
-                    return false;
-                }
-            }
-
-            if(previous!==id){
-
-                chunk.data[index]=id;
-
-                columns.add(
-                    (x&15)+((z&15)<<4)
-                );
-
-                modified=true;
-            }
-
-            return true;
-        };
-
-        for(const column of section.foundations){
-
-            const x=column.x;
-
-            const z=column.z;
-
-            for(
-                let y=column.y-1;
-                y>=1;
-                y--
-            ){
-
-                const index=chunkIndex(
-                    x,y,z
-                );
-
-                if(
-                    this.changed(changes,index)
-                ){
-                    break;
-                }
-
-                if(
-                    this.isFoundationGround(
-                        chunk.data[index]
-                    )
-                ){
-                    break;
-                }
-
-                write(
-                    x,y,z,
-                    column.id
-                );
-            }
-        }
-
-        for(const block of section.blocks){
-
-            const written=write(
-                block.x,
-                block.y,
-                block.z,
-                block.id
-            );
-
-            if(
-                written &&
-                block.id===BLOCK.CHEST
-            ){
-
-                const chestKey=coordinateKey(
-                    block.x,
-                    block.y,
-                    block.z
-                );
-
-                const tableName=template.chests.get(
-                    chestKey
-                );
-
-                if(tableName){
-
-                    this.initializeChest(
-                        chestKey,
-                        tableName
-                    );
-                }
-            }
-        }
-
-        if(chunk.heights){
-
-            for(const column of columns){
-
-                let height=0;
-
-                for(
-                    let y=WORLD_HEIGHT-1;
-                    y>=0;
-                    y--
-                ){
-
-                    const id=chunk.data[
-                        column+(y<<8)
-                    ];
-
-                    if(id!==BLOCK.AIR){
-
-                        height=y;
-
-                        break;
-                    }
-                }
-
-                chunk.heights[column]=height;
-            }
-        }
-
-        this.remember(record);
-
-        this.appliedChunks.add(chunk);
-
-        return modified;
-    }
-
-    discover(position){
-
-        const rx=floor(
-            position.x/REGION_SIZE
-        );
-
-        const rz=floor(
-            position.z/REGION_SIZE
-        );
-
-        for(let dx=-1;dx<=1;dx++){
-
-            for(let dz=-1;dz<=1;dz++){
-
-                const key=regionKey(
-                    rx+dx,
-                    rz+dz
-                );
-
-                const record=this.state.structures[
-                    key
-                ];
-
-                if(!record){
-                    continue;
-                }
-
-                if(
-                    this.state.discovered[
-                        record.id
-                    ]
-                ){
-                    continue;
-                }
-
-                const x=position.x-record.x;
-
-                const y=position.y-record.y;
-
-                const z=position.z-record.z;
-
-                const distance=Math.sqrt(
-                    x*x+y*y+z*z
-                );
-
-                if(
-                    distance>record.radius+13
-                ){
-                    continue;
-                }
-
-                this.state.discovered[
-                    record.id
-                ]={
-                    name:STRUCTURE_NAMES[
-                        record.type
-                    ],
-                    type:record.type,
-                    x:record.x,
-                    y:record.y,
-                    z:record.z,
-                    discoveredAt:Date.now()
-                };
-
-                this.statistics.add(
-                    "discoveredStructures"
-                );
-
-                this.message.show(
-                    STRUCTURE_NAMES[
-                        record.type
-                    ],
-                    "Обнаружено новое место"
-                );
-
-                return;
-            }
-        }
-    }
-
-    nearest(position,type=null,radius=5){
-
-        if(!this.generator){
-            return [];
-        }
-
-        radius=clampValue(
-            floor(radius),
-            1,12
-        );
-
-        const rx=floor(
-            position.x/REGION_SIZE
-        );
-
-        const rz=floor(
-            position.z/REGION_SIZE
-        );
-
-        const result=[];
-
-        for(let dx=-radius;dx<=radius;dx++){
-
-            for(let dz=-radius;dz<=radius;dz++){
-
-                const record=this.record(
-                    rx+dx,
-                    rz+dz
-                );
-
-                if(!record){
-                    continue;
-                }
-
-                if(
-                    type &&
-                    record.type!==type
-                ){
-                    continue;
-                }
-
-                const x=record.x-position.x;
-
-                const z=record.z-position.z;
-
-                result.push({
-                    ...record,
-
-                    name:STRUCTURE_NAMES[
-                        record.type
-                    ],
-
-                    distance:Math.round(
-                        Math.sqrt(
-                            x*x+z*z
-                        )
-                    )
-                });
-            }
-        }
-
-        result.sort(
-            (a,b)=>a.distance-b.distance
-        );
-
-        return result;
-    }
-
-    updateDebug(position){
-
-        const element=document.getElementById(
-            "vcAdventureDebug"
-        );
-
-        if(!this.debug){
-
-            element.style.display="none";
-
-            return;
-        }
-
-        const rx=floor(
-            position.x/REGION_SIZE
-        );
-
-        const rz=floor(
-            position.z/REGION_SIZE
-        );
-
-        const record=this.record(rx,rz);
-
-        const lines=[
-            "VOXELCRAFT ADVENTURE "+VERSION,
-            "",
-            "Регион: "+rx+", "+rz,
-
-            "Позиция: "+
-                floor(position.x)+" "+
-                floor(position.y)+" "+
-                floor(position.z),
-
-            "Доступных шаблонов: "+
-                this.templateCache.size,
-
-            "Кэш регионов: "+
-                this.cache.size,
-
-            "Создано построек: "+
-                this.state.statistics.generatedStructures,
-
-            "Открыто построек: "+
-                this.state.statistics.discoveredStructures,
-
-            "Сундуков с добычей: "+
-                Object.keys(
-                    this.state.initializedChests
-                ).length,
-
-            "Защищённых регионов: "+
-                Object.keys(
-                    this.state.protectedRegions
-                ).length,
-
-            ""
-        ];
-
-        if(record){
-
-            lines.push(
-                "Структура региона:",
-                STRUCTURE_NAMES[record.type],
-
-                "Координаты: "+
-                    record.x+" "+
-                    record.y+" "+
-                    record.z,
-
-                "Вариант: "+
-                    (record.variant+1),
-
-                "Поворот: "+
-                    record.rotation*90+"°"
-            );
-
-        }else{
-
-            lines.push(
-                "В этом регионе нет структуры."
-            );
-        }
-
-        element.textContent=lines.join("\n");
-
-        element.style.display="block";
-    }
-
-    update(dt){
-
-        if(
-            this.app.state!=="play" ||
-            !this.app.player ||
-            this.app.preview
-        ){
-            return;
-        }
-
-        const position=
-            this.app.player.pos ||
-            this.app.player.position;
-
-        if(
-            !position ||
-            !Number.isFinite(position.x)
-        ){
-            return;
-        }
-
-        this.statistics.updatePosition(
-            position
-        );
-
-        this.lastCheck+=dt;
-
-        this.lastDebugCheck+=dt;
-
-        if(this.lastCheck>=.4){
-
-            this.lastCheck=0;
-
-            this.discover(position);
-        }
-
-        if(
-            this.debug &&
-            this.lastDebugCheck>=.3
-        ){
-
-            this.lastDebugCheck=0;
-
-            this.updateDebug(position);
-        }
-    }
-
-    dispose(){
-
-        this.cache.clear();
-
-        this.templateCache.clear();
-
-        clearTimeout(this.message.timer);
-
-        this.message.element.classList.remove(
-            "visible"
-        );
-
-        document.getElementById(
-            "vcAdventureDebug"
-        ).style.display="none";
-
-        this.world=null;
-
-        this.generator=null;
-
-        this.builder=null;
-    }
-}
-
-let activeManager=null;
-
-let pendingManager=null;
-
-let loadingAdventure=false;
-
-const originalLoad=Game.prototype.load;
-
-const originalSnapshot=Game.prototype.snapshot;
-
-const originalSimulate=Game.prototype.simulate;
-
-const originalEnsure=ChunkManager.prototype.ensure;
-
-if(
-    typeof originalLoad!=="function" ||
-    typeof originalSnapshot!=="function" ||
-    typeof originalSimulate!=="function" ||
-    typeof originalEnsure!=="function"
-){
-
-    console.error(
-        "VoxelCraft Adventure: несовместимая версия движка."
-    );
-
-    return;
-}
-
-function findWorld(manager){
-
-    const direct=[
-        manager.world,
-        manager.w,
-        game.world
-    ];
-
-    for(const candidate of direct){
-
-        if(
-            candidate &&
-            typeof candidate.get==="function" &&
-            typeof candidate.set==="function"
-        ){
-            return candidate;
-        }
-    }
-
-    return null;
-}
-
-function findChunkManager(world){
-
-    if(!world){
-        return null;
-    }
-
-    const direct=[
-        world.manager,
-        world.chunkManager,
-        world.cm,
-        world.chunks
-    ];
-
-    for(const candidate of direct){
-
-        if(
-            candidate &&
-            candidate.chunks instanceof Map &&
-            typeof candidate.ensure==="function"
-        ){
-            return candidate;
-        }
-    }
-
-    for(const key of Object.keys(world)){
-
-        const value=world[key];
-
-        if(value instanceof ChunkManager){
-            return value;
-        }
-    }
-
-    return null;
-}
-
-function markForRebuild(manager,cx,cz){
-
-    if(
-        !(manager.dirty instanceof Set)
-    ){
-        return;
-    }
-
-    const positions=[
-        [cx,cz],
-        [cx+1,cz],
-        [cx-1,cz],
-        [cx,cz+1],
-        [cx,cz-1]
-    ];
-
-    for(const position of positions){
-
-        const key=regionKey(
-            position[0],
-            position[1]
-        );
-
-        if(
-            manager.chunks instanceof Map &&
-            manager.chunks.has(key)
-        ){
-            manager.dirty.add(key);
-        }
-    }
-}
-
-ChunkManager.prototype.ensure=function(cx,cz,...args){
-
-    const result=originalEnsure.call(
-        this,cx,cz,...args
-    );
-
-    const adventure=
-        pendingManager ||
-        activeManager;
-
-    if(!adventure){
-        return result;
-    }
-
-    if(
-        !Number.isFinite(cx) ||
-        !Number.isFinite(cz)
-    ){
-        return result;
-    }
-
-    if(
-        game.preview &&
-        !loadingAdventure
-    ){
-        return result;
-    }
-
-    try{
-
-        const world=findWorld(this);
-
-        if(!world){
-            return result;
-        }
-
-        if(
-            adventure.world &&
-            adventure.world!==world
-        ){
-            return result;
-        }
-
-        if(!adventure.connect(world)){
-            return result;
-        }
-
-        const chunk=result?.data
-            ?result
-            :this.chunks?.get(
-                regionKey(cx,cz)
-            );
-
-        if(!chunk){
-            return result;
-        }
-
-        const modified=adventure.apply(
-            chunk,cx,cz
-        );
-
-        if(modified){
-
-            markForRebuild(
-                this,cx,cz
-            );
-        }
-
-    }catch(error){
-
-        console.error(
-            "VoxelCraft Adventure: ошибка создания структуры.",
-            error
-        );
-    }
-
-    return result;
-};
-
-Game.prototype.load=async function(data,...args){
-
-    const state=SaveMigrationManager.migrate(
-        data
-    );
-
-    if(activeManager){
-
-        activeManager.dispose();
-
-        activeManager=null;
-    }
-
-    const manager=new StructureManager(
-        this,
-        state,
-        data
-    );
-
-    pendingManager=manager;
-
-    loadingAdventure=true;
-
-    try{
-
-        const result=await originalLoad.call(
-            this,
-            data,
-            ...args
-        );
-
-        activeManager=manager;
-
-        if(this.world){
-
-            if(manager.world!==this.world){
-
-                manager.world=null;
-
-                manager.generator=null;
-
-                manager.builder=null;
-
-                manager.appliedChunks=new WeakSet();
-
-                manager.cache.clear();
-
-                manager.templateCache.clear();
-            }
-
-            if(manager.connect(this.world)){
-
-                const chunks=findChunkManager(
-                    this.world
-                );
-
-                if(
-                    chunks &&
-                    chunks.chunks instanceof Map
-                ){
-
-                    for(
-                        const [key,chunk]
-                        of chunks.chunks
-                    ){
-
-                        const parts=key.split(",");
-
-                        const cx=Number(parts[0]);
-
-                        const cz=Number(parts[1]);
-
-                        if(
-                            !Number.isFinite(cx) ||
-                            !Number.isFinite(cz)
-                        ){
-                            continue;
-                        }
-
-                        if(
-                            manager.apply(
-                                chunk,cx,cz
-                            )
-                        ){
-
-                            markForRebuild(
-                                chunks,cx,cz
-                            );
-                        }
-                    }
-                }
-
-            }else{
-
-                console.warn(
-                    "VoxelCraft Adventure: генератор мира не найден."
-                );
-            }
-        }
-
-        this.adventure=manager;
-
-        return result;
-
-    }catch(error){
-
-        manager.dispose();
-
-        throw error;
-
-    }finally{
-
-        pendingManager=null;
-
-        loadingAdventure=false;
-    }
-};
-
-Game.prototype.snapshot=function(...args){
-
-    const data=originalSnapshot.apply(
-        this,args
-    );
-
-    const manager=
-        pendingManager ||
-        activeManager;
-
-    if(data && manager){
-
-        data.adventure=manager.state;
-
-        data.adventureVersion=VERSION;
-    }
-
-    return data;
-};
-
-Game.prototype.simulate=function(dt,...args){
-
-    const result=originalSimulate.call(
-        this,dt,...args
-    );
-
-    if(
-        activeManager &&
-        !this.preview
-    ){
-
-        activeManager.update(dt);
-    }
-
-    return result;
-};
-
-const DEV_TOOLS={
-    enabled:false
-};
-
-document.addEventListener(
-    "keydown",
-    event=>{
-
-        if(
-            !DEV_TOOLS.enabled ||
-            !activeManager ||
-            event.repeat
-        ){
-            return;
-        }
-
-        if(
-            event.code==="F6" &&
-            game.state==="play"
-        ){
-
-            event.preventDefault();
-
-            activeManager.debug=
-                !activeManager.debug;
-
-            const position=
-                game.player?.pos ||
-                game.player?.position;
-
-            if(position){
-
-                activeManager.updateDebug(
-                    position
-                );
-            }
-        }
-
-        if(
-            event.code==="F7" &&
-            game.state==="play"
-        ){
-
-            event.preventDefault();
-
-            const position=
-                game.player?.pos ||
-                game.player?.position;
-
-            if(!position){
-                return;
-            }
-
-            const nearby=activeManager.nearest(
-                position,
-                null,
-                2
-            );
-
-            if(nearby.length){
-
-                const record=nearby[0];
-
-                activeManager.message.show(
-                    record.name,
-
-                    "X: "+record.x+
-                    "  Y: "+record.y+
-                    "  Z: "+record.z+
-                    "  •  "+record.distance+" блоков",
-
-                    7000
-                );
-
-            }else{
-
-                activeManager.message.show(
-                    "Постройки не найдены",
-                    "Увеличьте область поиска."
-                );
-            }
-        }
-    }
-);
-
-window.VoxelCraftAdventure={
-
-    version:VERSION,
-
-    classes:{
-
-        StructureManager,
-
-        StructureGenerator,
-
-        StructureTemplate,
-
-        LootTable,
-
-        StatisticsManager,
-
-        SaveMigrationManager
-    },
-
-    rarity:RARITY,
-
-    lootTables:LOOT_TABLES,
-
-    structureNames:STRUCTURE_NAMES,
-
-    get manager(){
-
-        return activeManager;
-    },
-
-    get statistics(){
-
-        return activeManager
-            ?activeManager.state.statistics
-            :null;
-    },
-
-    get discovered(){
-
-        return activeManager
-            ?activeManager.state.discovered
-            :null;
-    },
-
-    enableDebug(enabled=true){
-
-        DEV_TOOLS.enabled=Boolean(
-            enabled
-        );
-
-        if(
-            !DEV_TOOLS.enabled &&
-            activeManager
-        ){
-
-            activeManager.debug=false;
-
-            document.getElementById(
-                "vcAdventureDebug"
-            ).style.display="none";
-        }
-
-        console.info(
-            "Режим разработчика: "+
-            (
-                DEV_TOOLS.enabled
-                    ?"включён"
-                    :"выключен"
-            )
-        );
-    },
-
-    locate(type=null,radius=4){
-
-        if(
-            !DEV_TOOLS.enabled ||
-            !activeManager
-        ){
-
-            console.warn(
-                "Сначала включите режим разработчика."
-            );
-
-            return [];
-        }
-
-        const position=
-            game.player?.pos ||
-            game.player?.position;
-
-        if(!position){
-            return [];
-        }
-
-        const records=activeManager.nearest(
-            position,
-            type,
-            radius
-        );
-
-        console.table(
-            records.map(record=>({
-                Название:record.name,
-                X:record.x,
-                Y:record.y,
-                Z:record.z,
-                Расстояние:record.distance,
-                Вариант:record.variant+1
-            }))
-        );
-
-        return records;
-    },
-
-    testLoot(tableName="tower",seed=12345){
-
-        if(!DEV_TOOLS.enabled){
-            return [];
-        }
-
-        const table=LOOT_TABLES[tableName];
-
-        if(!table){
-            return [];
-        }
-
-        const slots=table.generate(
-            hashText(seed),
-            game.reg
-        );
-
-        console.table(
-            slots
-                .filter(Boolean)
-                .map(stack=>({
-
-                    ID:stack.id,
-
-                    Предмет:
-                        game.reg.get(stack.id)?.name ||
-                        String(stack.id),
-
-                    Количество:stack.n,
-
-                    Прочность:stack.dur??"—"
-                }))
-        );
-
-        return slots;
-    },
-
-    validateLoot(){
-
-        if(!DEV_TOOLS.enabled){
-            return null;
-        }
-
-        const report=[];
-
-        for(
-            const [name,table]
-            of Object.entries(LOOT_TABLES)
-        ){
-
-            let failures=0;
-
-            const combinations=new Set();
-
-            for(let i=0;i<200;i++){
-
-                const seed=hashText(
-                    name+":"+i
-                );
-
-                const a=table.generate(
-                    seed,game.reg
-                );
-
-                const b=table.generate(
-                    seed,game.reg
-                );
-
-                if(
-                    JSON.stringify(a)!==
-                    JSON.stringify(b)
-                ){
-                    failures++;
-                }
-
-                const items=a.filter(Boolean);
-
-                if(
-                    items.length<table.minimum ||
-                    items.length>table.maximum+1
-                ){
-                    failures++;
-                }
-
-                for(const item of items){
-
-                    if(
-                        item.n<1 ||
-                        item.n>game.reg.max(item.id)
-                    ){
-                        failures++;
-                    }
-                }
-
-                combinations.add(
-                    JSON.stringify(a)
-                );
-            }
-
-            report.push({
-
-                Таблица:name,
-
-                Проверок:200,
-
-                Ошибок:failures,
-
-                Вариантов:combinations.size
-            });
-        }
-
-        console.table(report);
-
-        return report;
-    },
-
-    validateTemplates(){
-
-        if(
-            !DEV_TOOLS.enabled ||
-            !activeManager ||
-            !activeManager.builder
-        ){
-            return null;
-        }
-
-        const results=[];
-
-        for(
-            const type
-            of Object.keys(STRUCTURE_NAMES)
-        ){
-
-            let errors=0;
-
-            let maximumBlocks=0;
-
-            let maximumChunks=0;
-
-            for(let variant=0;variant<3;variant++){
-
-                for(let rotation=0;rotation<4;rotation++){
-
-                    const record={
-
-                        id:"validation-"+
-                            type+"-"+
-                            variant+"-"+
-                            rotation,
-
-                        type,
-                        variant,
-                        rotation,
-
-                        x:15,
-                        y:55,
-                        z:15,
-
-                        rx:0,
-                        rz:0,
-
-                        radius:12
-                    };
-
-                    const template=
-                        activeManager.builder.build(
-                            record
-                        );
-
-                    let count=0;
-
-                    const occupied=new Set();
-
-                    for(
-                        const [chunkName,section]
-                        of template.chunks
-                    ){
-
-                        for(
-                            const block
-                            of section.blocks
-                        ){
-
-                            count++;
-
-                            const actualChunk=regionKey(
-                                floor(block.x/16),
-                                floor(block.z/16)
-                            );
-
-                            if(
-                                actualChunk!==chunkName
-                            ){
-                                errors++;
-                            }
-
-                            if(
-                                block.y<1 ||
-                                block.y>=128
-                            ){
-                                errors++;
-                            }
-
-                            const key=coordinateKey(
-                                block.x,
-                                block.y,
-                                block.z
-                            );
-
-                            if(occupied.has(key)){
-                                errors++;
-                            }
-
-                            occupied.add(key);
-
-                            if(
-                                block.id!==0 &&
-                                !game.reg.get(block.id)
-                            ){
-                                errors++;
-                            }
-                        }
-                    }
-
-                    if(
-                        template.chests.size===0
-                    ){
-                        errors++;
-                    }
-
-                    for(
-                        const table
-                        of template.chests.values()
-                    ){
-
-                        if(!LOOT_TABLES[table]){
-                            errors++;
-                        }
-                    }
-
-                    maximumBlocks=Math.max(
-                        maximumBlocks,
-                        count
-                    );
-
-                    maximumChunks=Math.max(
-                        maximumChunks,
-                        template.chunks.size
-                    );
-                }
-            }
-
-            results.push({
-
-                Структура:STRUCTURE_NAMES[type],
-
-                Проверок:12,
-
-                Ошибок:errors,
-
-                МаксимумБлоков:maximumBlocks,
-
-                МаксимумЧанков:maximumChunks
-            });
-        }
-
-        console.table(results);
-
-        return results;
-    }
-};
-
-console.info(
-    "VoxelCraft Adventure "+
-    VERSION+
-    " — система структур подключена."
-);
-
-})();
-</script>
 <body>
 
 <div id="world"></div>
@@ -14364,6 +10440,3932 @@ try{
 }
 </script>
 
+<script>
+(function(){
+"use strict";
+
+if(
+    typeof Game==="undefined" ||
+    typeof World==="undefined" ||
+    typeof ChunkManager==="undefined" ||
+    typeof game==="undefined"
+){
+    console.error(
+        "VoxelCraft Adventure: не найдены классы основной игры."
+    );
+    return;
+}
+
+if(window.VoxelCraftAdventure){
+    return;
+}
+
+const VERSION="2.0.1";
+
+const REGION_SIZE=128;
+
+const CHUNK_SIZE=16;
+
+const WORLD_HEIGHT=128;
+
+const SEA_LEVEL=42;
+
+const clampValue=(v,a,b)=>Math.max(a,Math.min(b,v));
+
+const floor=Math.floor;
+
+const coordinateKey=(x,y,z)=>x+","+y+","+z;
+
+const regionKey=(x,z)=>x+","+z;
+
+const BLOCK={
+    AIR:0,
+    GRASS:1,
+    DIRT:2,
+    STONE:3,
+    COBBLE:4,
+    SAND:5,
+    GRAVEL:6,
+    CLAY:7,
+    SNOW:8,
+    ICE:9,
+    WATER:10,
+    LAVA:11,
+    OAK:12,
+    PINE:13,
+    BIRCH:14,
+    LEAVES:15,
+    PINE_LEAVES:16,
+    PLANKS:17,
+    GLASS:18,
+    BRICKS:19,
+    STONE_BRICKS:20,
+    IRON_BLOCK:26,
+    GOLD_BLOCK:27,
+    CRYSTAL_BLOCK:28,
+    WORKBENCH:29,
+    FURNACE:30,
+    CHEST:31,
+    TORCH:32,
+    WOOL:33,
+    CACTUS:34,
+    FLOWERS:35,
+    GRASS_PLANT:36,
+    MUSHROOM:37,
+    OBSIDIAN:38,
+    BEDROCK:39,
+    SANDSTONE:40,
+    MOSS:41,
+    LANTERN:42,
+    DOOR:43,
+    LADDER:44,
+    TNT:45,
+    FARMLAND:46,
+    SPROUTS:47,
+    WHEAT:48,
+    OPEN_DOOR:49,
+    BOOKSHELF:104
+};
+
+function hashText(text){
+    let h=2166136261;
+
+    text=String(text);
+
+    for(let i=0;i<text.length;i++){
+        h^=text.charCodeAt(i);
+        h=Math.imul(h,16777619);
+    }
+
+    h^=h>>>16;
+    h=Math.imul(h,0x7feb352d);
+    h^=h>>>15;
+    h=Math.imul(h,0x846ca68b);
+    h^=h>>>16;
+
+    return h>>>0;
+}
+
+function makeRandom(seed){
+    let state=seed>>>0;
+
+    return function(){
+        state=(state+0x6D2B79F5)>>>0;
+
+        let t=state;
+
+        t=Math.imul(t^(t>>>15),t|1);
+
+        t^=t+Math.imul(t^(t>>>7),t|61);
+
+        return ((t^(t>>>14))>>>0)/4294967296;
+    };
+}
+
+function randomInteger(random,min,max){
+    return min+floor(random()*(max-min+1));
+}
+
+function pick(random,array){
+    return array[floor(random()*array.length)];
+}
+
+function chunkIndex(x,y,z){
+    return (x&15)+((z&15)<<4)+(y<<8);
+}
+
+function hasOwn(object,key){
+    return Object.prototype.hasOwnProperty.call(
+        object,key
+    );
+}
+
+class AdventureMessage{
+
+    constructor(){
+        this.element=document.getElementById(
+            "vcAdventureNotice"
+        );
+
+        this.title=this.element.querySelector("strong");
+
+        this.description=this.element.querySelector("small");
+
+        this.timer=0;
+    }
+
+    show(title,description="",duration=3200){
+
+        clearTimeout(this.timer);
+
+        this.title.textContent=title;
+
+        this.description.textContent=description;
+
+        this.element.classList.add("visible");
+
+        this.timer=setTimeout(()=>{
+
+            this.element.classList.remove("visible");
+
+        },duration);
+    }
+}
+
+class StatisticsManager{
+
+    constructor(data){
+
+        this.data=data;
+
+        const defaults={
+            discoveredStructures:0,
+            openedTreasureChests:0,
+            generatedStructures:0,
+            distanceTravelled:0,
+            enemiesDefeated:0,
+            blocksMined:0,
+            blocksPlaced:0,
+            deaths:0
+        };
+
+        for(const key of Object.keys(defaults)){
+
+            if(!Number.isFinite(this.data[key])){
+                this.data[key]=defaults[key];
+            }
+        }
+
+        this.previousPosition=null;
+    }
+
+    add(name,count=1){
+
+        if(!Number.isFinite(this.data[name])){
+            this.data[name]=0;
+        }
+
+        this.data[name]+=count;
+    }
+
+    updatePosition(position){
+
+        if(!position){
+            return;
+        }
+
+        if(this.previousPosition){
+
+            const dx=position.x-this.previousPosition.x;
+
+            const dy=position.y-this.previousPosition.y;
+
+            const dz=position.z-this.previousPosition.z;
+
+            const distance=Math.sqrt(
+                dx*dx+dy*dy+dz*dz
+            );
+
+            if(distance>0 && distance<12){
+
+                this.add(
+                    "distanceTravelled",
+                    distance
+                );
+            }
+        }
+
+        this.previousPosition={
+            x:position.x,
+            y:position.y,
+            z:position.z
+        };
+    }
+
+    resetPosition(){
+        this.previousPosition=null;
+    }
+}
+
+class SaveMigrationManager{
+
+    static create(){
+
+        return {
+            version:1,
+            generatorVersion:1,
+
+            structures:{},
+
+            protectedRegions:{},
+
+            discovered:{},
+
+            initializedChests:{},
+
+            openedChests:{},
+
+            statistics:{},
+
+            currentDimension:"overworld"
+        };
+    }
+
+    static migrate(data){
+
+        if(!data || typeof data!=="object"){
+
+            throw new Error(
+                "Повреждены данные игрового мира."
+            );
+        }
+
+        if(
+            data.adventure &&
+            Number(data.adventure.version)>1
+        ){
+            throw new Error(
+                "Мир создан в более новой версии дополнения."
+            );
+        }
+
+        const isLegacy=!data.adventure;
+
+        if(isLegacy){
+            data.adventure=this.create();
+        }
+
+        const state=data.adventure;
+
+        const defaults=this.create();
+
+        for(const key of Object.keys(defaults)){
+
+            if(
+                state[key]===undefined ||
+                state[key]===null
+            ){
+                state[key]=defaults[key];
+            }
+        }
+
+        if(isLegacy && data.changes){
+
+            for(const chunkName of Object.keys(data.changes)){
+
+                const changes=data.changes[chunkName];
+
+                if(
+                    !changes ||
+                    Object.keys(changes).length===0
+                ){
+                    continue;
+                }
+
+                const parts=chunkName.split(",");
+
+                const cx=Number(parts[0]);
+
+                const cz=Number(parts[1]);
+
+                if(
+                    !Number.isFinite(cx) ||
+                    !Number.isFinite(cz)
+                ){
+                    continue;
+                }
+
+                const rx=floor(
+                    cx*CHUNK_SIZE/REGION_SIZE
+                );
+
+                const rz=floor(
+                    cz*CHUNK_SIZE/REGION_SIZE
+                );
+
+                state.protectedRegions[
+                    regionKey(rx,rz)
+                ]=true;
+            }
+        }
+
+        if(isLegacy){
+
+            const containers=[
+                data.chests,
+                data.furnaces
+            ];
+
+            for(const container of containers){
+
+                if(!container){
+                    continue;
+                }
+
+                for(const position of Object.keys(container)){
+
+                    const parts=position.split(",");
+
+                    const x=Number(parts[0]);
+
+                    const z=Number(parts[2]);
+
+                    if(
+                        !Number.isFinite(x) ||
+                        !Number.isFinite(z)
+                    ){
+                        continue;
+                    }
+
+                    state.protectedRegions[
+                        regionKey(
+                            floor(x/REGION_SIZE),
+                            floor(z/REGION_SIZE)
+                        )
+                    ]=true;
+                }
+            }
+        }
+
+        state.version=1;
+
+        return state;
+    }
+}
+
+const RARITY=[
+    {
+        name:"Обычный",
+        color:"#ffffff",
+        weight:6000
+    },
+    {
+        name:"Необычный",
+        color:"#70e875",
+        weight:2500
+    },
+    {
+        name:"Редкий",
+        color:"#67caff",
+        weight:1000
+    },
+    {
+        name:"Эпический",
+        color:"#ce80ff",
+        weight:400
+    },
+    {
+        name:"Легендарный",
+        color:"#ffca50",
+        weight:90
+    },
+    {
+        name:"Мифический",
+        color:"#ff5656",
+        weight:10
+    }
+];
+
+class LootTable{
+
+    constructor(
+        minimum,
+        maximum,
+        entries,
+        bonusChance=0,
+        bonusEntries=[]
+    ){
+
+        this.minimum=minimum;
+
+        this.maximum=maximum;
+
+        this.entries=entries;
+
+        this.bonusChance=bonusChance;
+
+        this.bonusEntries=bonusEntries;
+    }
+
+    static entry(
+        id,
+        min,
+        max,
+        weight,
+        rarity=0
+    ){
+
+        return {
+            id,
+            min,
+            max,
+            weight,
+            rarity
+        };
+    }
+
+    weighted(random,entries){
+
+        let total=0;
+
+        for(const entry of entries){
+
+            total+=Math.max(0,entry.weight);
+        }
+
+        if(total<=0){
+            return null;
+        }
+
+        let value=random()*total;
+
+        for(const entry of entries){
+
+            value-=Math.max(0,entry.weight);
+
+            if(value<0){
+                return entry;
+            }
+        }
+
+        return entries[entries.length-1];
+    }
+
+    createStack(entry,random,registry){
+
+        const item=registry.get(entry.id);
+
+        if(!item){
+            return null;
+        }
+
+        const maximum=registry.max(entry.id);
+
+        const count=clampValue(
+            randomInteger(
+                random,
+                entry.min,
+                entry.max
+            ),
+            1,
+            maximum
+        );
+
+        const stack={
+            id:entry.id,
+            n:count
+        };
+
+        if(
+            Number.isFinite(item.durability) &&
+            item.durability>0
+        ){
+            stack.dur=item.durability;
+        }
+
+        if(
+            Number.isFinite(item.dur) &&
+            item.dur>0
+        ){
+            stack.dur=item.dur;
+        }
+
+        if(
+            entry.id>=70 &&
+            entry.id<=99 &&
+            stack.dur===undefined
+        ){
+
+            const material=floor(
+                (entry.id-70)/5
+            );
+
+            const durability=[
+                60,135,190,330,90,950
+            ];
+
+            stack.dur=durability[material];
+        }
+
+        return stack;
+    }
+
+    generate(seed,registry){
+
+        const random=makeRandom(seed);
+
+        const slots=new Array(27).fill(null);
+
+        const freeSlots=Array.from(
+            {length:27},
+            (_,i)=>i
+        );
+
+        const entries=this.entries.filter(entry=>{
+
+            return (
+                registry.get(entry.id) &&
+                entry.weight>0
+            );
+        });
+
+        const count=randomInteger(
+            random,
+            this.minimum,
+            this.maximum
+        );
+
+        const place=entry=>{
+
+            if(!entry || !freeSlots.length){
+                return;
+            }
+
+            const stack=this.createStack(
+                entry,
+                random,
+                registry
+            );
+
+            if(!stack){
+                return;
+            }
+
+            const slot=randomInteger(
+                random,
+                0,
+                freeSlots.length-1
+            );
+
+            const index=freeSlots.splice(
+                slot,1
+            )[0];
+
+            slots[index]=stack;
+        };
+
+        const available=entries.slice();
+
+        for(let i=0;i<count;i++){
+
+            if(!available.length){
+                break;
+            }
+
+            const entry=this.weighted(
+                random,
+                available
+            );
+
+            if(!entry){
+                break;
+            }
+
+            place(entry);
+
+            const index=available.indexOf(entry);
+
+            if(index>=0){
+                available.splice(index,1);
+            }
+        }
+
+        if(
+            random()<this.bonusChance &&
+            this.bonusEntries.length
+        ){
+
+            place(
+                this.weighted(
+                    random,
+                    this.bonusEntries.filter(
+                        entry=>registry.get(entry.id)
+                    )
+                )
+            );
+        }
+
+        return slots;
+    }
+}
+
+const E=LootTable.entry;
+
+const LOOT_TABLES={
+
+    cabin:new LootTable(
+        3,6,
+        [
+            E(17,4,14,35),
+            E(50,3,11,30),
+            E(56,1,5,24),
+            E(58,1,3,23),
+            E(32,2,8,30),
+            E(51,1,5,15),
+            E(63,2,7,16),
+            E(33,1,4,15),
+            E(70,1,1,8,1),
+            E(71,1,1,8,1)
+        ],
+        .12,
+        [
+            E(52,1,3,30,1),
+            E(75,1,1,20,1),
+            E(54,2,5,20,1)
+        ]
+    ),
+
+    hunter:new LootTable(
+        4,7,
+        [
+            E(60,1,5,28),
+            E(58,1,4,24),
+            E(32,3,10,25),
+            E(50,3,8,22),
+            E(56,1,4,20),
+            E(57,2,6,22),
+            E(51,2,5,18),
+            E(78,1,1,9,1),
+            E(76,1,1,9,1),
+            E(33,1,5,16)
+        ],
+        .18,
+        [
+            E(88,1,1,12,2),
+            E(52,2,4,24,1),
+            E(85,1,1,10,2)
+        ]
+    ),
+
+    tower:new LootTable(
+        4,8,
+        [
+            E(51,2,8,35),
+            E(52,1,5,22,1),
+            E(54,1,6,24,1),
+            E(53,1,3,9,2),
+            E(32,3,9,25),
+            E(58,1,4,20),
+            E(75,1,1,12,1),
+            E(78,1,1,11,1),
+            E(42,1,3,12,1),
+            E(44,2,8,18)
+        ],
+        .25,
+        [
+            E(55,1,2,12,2),
+            E(85,1,1,20,2),
+            E(88,1,1,18,2),
+            E(53,2,5,25,2)
+        ]
+    ),
+
+    ruins:new LootTable(
+        2,6,
+        [
+            E(4,3,14,32),
+            E(41,2,7,18),
+            E(51,1,6,28),
+            E(52,1,3,15,1),
+            E(54,1,5,19,1),
+            E(32,1,5,25),
+            E(53,1,2,8,2),
+            E(37,1,4,20),
+            E(42,1,2,10,1)
+        ],
+        .18,
+        [
+            E(55,1,2,15,2),
+            E(53,1,4,25,2),
+            E(38,1,4,12,2)
+        ]
+    ),
+
+    desert:new LootTable(
+        4,8,
+        [
+            E(53,1,5,25,2),
+            E(52,1,4,25,1),
+            E(54,2,6,24,1),
+            E(40,4,16,22),
+            E(32,2,8,25),
+            E(58,1,3,20),
+            E(45,1,3,12,1),
+            E(42,1,3,15,1),
+            E(55,1,2,6,2)
+        ],
+        .3,
+        [
+            E(55,1,3,18,2),
+            E(93,1,1,10,3),
+            E(27,1,1,5,3),
+            E(53,4,8,25,2)
+        ]
+    ),
+
+    snow:new LootTable(
+        3,7,
+        [
+            E(13,3,10,30),
+            E(33,2,6,25),
+            E(51,2,8,23),
+            E(32,3,9,28),
+            E(60,1,4,22),
+            E(58,1,5,22),
+            E(52,1,3,15,1),
+            E(76,1,1,10,1),
+            E(42,1,2,12,1)
+        ],
+        .15,
+        [
+            E(85,1,1,15,2),
+            E(88,1,1,12,2),
+            E(55,1,1,8,2)
+        ]
+    ),
+
+    circle:new LootTable(
+        2,5,
+        [
+            E(41,2,8,22),
+            E(37,2,6,26),
+            E(35,1,5,23),
+            E(53,1,3,12,2),
+            E(54,1,5,18,1),
+            E(38,1,3,12,2),
+            E(55,1,1,7,2)
+        ],
+        .22,
+        [
+            E(55,1,3,20,2),
+            E(38,3,6,25,2),
+            E(28,1,1,2,3)
+        ]
+    )
+};
+
+const STRUCTURE_NAMES={
+    cabin:"Заброшенная хижина",
+    hunter:"Дом охотника",
+    tower:"Старая сторожевая башня",
+    ruins:"Заросшие руины",
+    circle:"Древний каменный круг",
+    desert:"Пустынные руины",
+    snow:"Снежное убежище",
+    mountain:"Горная застава"
+};
+
+class StructureTemplate{
+
+    constructor(record){
+
+        this.record=record;
+
+        this.name=STRUCTURE_NAMES[record.type];
+
+        this.blocks=new Map();
+
+        this.chests=new Map();
+
+        this.foundationColumns=new Map();
+
+        this.rotation=record.rotation;
+
+        this.variant=record.variant;
+
+        this.random=makeRandom(
+            hashText(record.id+":architecture")
+        );
+    }
+
+    rotate(x,z){
+
+        switch(this.rotation){
+
+            case 1:
+                return [-z,x];
+
+            case 2:
+                return [-x,-z];
+
+            case 3:
+                return [z,-x];
+
+            default:
+                return [x,z];
+        }
+    }
+
+    position(x,y,z){
+
+        const p=this.rotate(x,z);
+
+        return [
+            this.record.x+p[0],
+            this.record.y+y,
+            this.record.z+p[1]
+        ];
+    }
+
+    set(x,y,z,id){
+
+        const p=this.position(x,y,z);
+
+        if(p[1]<1 || p[1]>=WORLD_HEIGHT){
+            return;
+        }
+
+        const key=coordinateKey(
+            p[0],p[1],p[2]
+        );
+
+        this.blocks.set(key,{
+            x:p[0],
+            y:p[1],
+            z:p[2],
+            id
+        });
+
+        if(id!==BLOCK.CHEST){
+            this.chests.delete(key);
+        }
+    }
+
+    fill(x1,y1,z1,x2,y2,z2,id){
+
+        for(let y=y1;y<=y2;y++){
+
+            for(let x=x1;x<=x2;x++){
+
+                for(let z=z1;z<=z2;z++){
+
+                    this.set(x,y,z,id);
+                }
+            }
+        }
+    }
+
+    foundation(x,z,material){
+
+        const p=this.position(x,0,z);
+
+        this.foundationColumns.set(
+            regionKey(p[0],p[2]),
+            {
+                x:p[0],
+                y:p[1],
+                z:p[2],
+                id:material
+            }
+        );
+    }
+
+    floor(x1,z1,x2,z2,material,support){
+
+        for(let x=x1;x<=x2;x++){
+
+            for(let z=z1;z<=z2;z++){
+
+                this.set(x,0,z,material);
+
+                this.foundation(
+                    x,z,support
+                );
+            }
+        }
+    }
+
+    chest(x,y,z,table){
+
+        const p=this.position(x,y,z);
+
+        this.set(x,y,z,BLOCK.CHEST);
+
+        this.chests.set(
+            coordinateKey(
+                p[0],p[1],p[2]
+            ),
+            table
+        );
+    }
+
+    clear(x1,z1,x2,z2,height){
+
+        this.fill(
+            x1,1,z1,
+            x2,height,z2,
+            BLOCK.AIR
+        );
+    }
+
+    compile(){
+
+        const chunks=new Map();
+
+        const getChunk=(x,z)=>{
+
+            const name=regionKey(
+                floor(x/16),
+                floor(z/16)
+            );
+
+            if(!chunks.has(name)){
+
+                chunks.set(name,{
+                    blocks:[],
+                    foundations:[]
+                });
+            }
+
+            return chunks.get(name);
+        };
+
+        for(const block of this.blocks.values()){
+
+            getChunk(
+                block.x,
+                block.z
+            ).blocks.push(block);
+        }
+
+        for(const column of this.foundationColumns.values()){
+
+            getChunk(
+                column.x,
+                column.z
+            ).foundations.push(column);
+        }
+
+        return {
+            chunks,
+            chests:this.chests,
+            record:this.record,
+            name:this.name
+        };
+    }
+}
+
+class StructureGenerator{
+
+    constructor(generator){
+
+        this.generator=generator;
+    }
+
+    build(record){
+
+        const template=new StructureTemplate(
+            record
+        );
+
+        switch(record.type){
+
+            case "cabin":
+                this.house(template,false,false);
+                break;
+
+            case "hunter":
+                this.house(template,true,false);
+                break;
+
+            case "snow":
+                this.house(template,false,true);
+                break;
+
+            case "tower":
+                this.tower(template,false);
+                break;
+
+            case "mountain":
+                this.tower(template,true);
+                break;
+
+            case "ruins":
+                this.ruins(template);
+                break;
+
+            case "circle":
+                this.circle(template);
+                break;
+
+            case "desert":
+                this.desert(template);
+                break;
+
+            default:
+                throw new Error(
+                    "Неизвестный тип структуры: "+
+                    record.type
+                );
+        }
+
+        return template.compile();
+    }
+
+    house(t,hunter,snow){
+
+        const w=hunter?5:4;
+
+        const d=hunter?4:3;
+
+        const log=snow
+            ?BLOCK.PINE
+            :t.variant===1
+                ?BLOCK.BIRCH
+                :BLOCK.OAK;
+
+        const foundation=snow
+            ?BLOCK.STONE_BRICKS
+            :BLOCK.COBBLE;
+
+        const roof=snow
+            ?BLOCK.SNOW
+            :t.variant===2
+                ?BLOCK.COBBLE
+                :BLOCK.PLANKS;
+
+        t.clear(
+            -w-1,-d-1,
+            w+1,d+1,
+            9
+        );
+
+        t.floor(
+            -w,-d,w,d,
+            BLOCK.PLANKS,
+            foundation
+        );
+
+        for(let y=1;y<=4;y++){
+
+            for(let x=-w;x<=w;x++){
+
+                t.set(
+                    x,y,-d,
+                    BLOCK.PLANKS
+                );
+
+                t.set(
+                    x,y,d,
+                    BLOCK.PLANKS
+                );
+            }
+
+            for(let z=-d;z<=d;z++){
+
+                t.set(
+                    -w,y,z,
+                    BLOCK.PLANKS
+                );
+
+                t.set(
+                    w,y,z,
+                    BLOCK.PLANKS
+                );
+            }
+
+            for(const x of [-w,w]){
+
+                for(const z of [-d,d]){
+
+                    t.set(x,y,z,log);
+                }
+            }
+        }
+
+        for(const x of [-2,2]){
+
+            t.set(x,2,-d,BLOCK.GLASS);
+
+            t.set(x,3,-d,BLOCK.GLASS);
+
+            t.set(x,2,d,BLOCK.GLASS);
+
+            t.set(x,3,d,BLOCK.GLASS);
+        }
+
+        for(const x of [-w,w]){
+
+            t.set(x,2,-1,BLOCK.GLASS);
+
+            t.set(x,2,0,BLOCK.GLASS);
+
+            t.set(x,3,-1,BLOCK.GLASS);
+
+            t.set(x,3,0,BLOCK.GLASS);
+        }
+
+        t.set(0,1,-d,BLOCK.DOOR);
+
+        t.set(0,2,-d,BLOCK.AIR);
+
+        t.set(0,3,-d,log);
+
+        t.floor(
+            -1,-d-1,1,-d-1,
+            BLOCK.PLANKS,
+            foundation
+        );
+
+        t.set(-1,1,-d-1,log);
+
+        t.set(1,1,-d-1,log);
+
+        t.set(-1,2,-d-1,BLOCK.LANTERN);
+
+        t.set(1,2,-d-1,BLOCK.LANTERN);
+
+        for(let z=-d-1;z<=d+1;z++){
+
+            const height=5+floor(
+                (d+1-Math.abs(z))/2
+            );
+
+            for(let x=-w-1;x<=w+1;x++){
+
+                t.set(x,height,z,roof);
+            }
+
+            for(const x of [-w,w]){
+
+                for(let y=5;y<height;y++){
+
+                    t.set(x,y,z,log);
+                }
+            }
+        }
+
+        t.set(
+            -w+1,1,d-1,
+            BLOCK.WORKBENCH
+        );
+
+        t.set(
+            -w+2,1,d-1,
+            BLOCK.FURNACE
+        );
+
+        const chimneyX=-w+2;
+
+        for(let y=2;y<=8;y++){
+
+            t.set(
+                chimneyX,y,d-1,
+                BLOCK.BRICKS
+            );
+        }
+
+        t.chest(
+            w-1,
+            1,
+            d-1,
+            snow?"snow":hunter?"hunter":"cabin"
+        );
+
+        t.set(
+            w-2,1,d-1,
+            BLOCK.BOOKSHELF
+        );
+
+        t.set(
+            w-2,2,d-1,
+            BLOCK.BOOKSHELF
+        );
+
+        t.set(
+            -2,1,0,
+            BLOCK.OAK
+        );
+
+        t.set(
+            -2,2,0,
+            BLOCK.PLANKS
+        );
+
+        t.set(
+            -2,3,0,
+            BLOCK.TORCH
+        );
+
+        t.set(
+            -2,1,1,
+            BLOCK.PLANKS
+        );
+
+        t.set(
+            w-1,1,-1,
+            BLOCK.WOOL
+        );
+
+        t.set(
+            w-1,1,0,
+            BLOCK.WOOL
+        );
+
+        t.set(
+            w-1,1,1,
+            log
+        );
+
+        if(hunter){
+
+            t.set(
+                -w+1,1,-d+1,
+                BLOCK.WORKBENCH
+            );
+
+            t.set(
+                -w+1,2,-d+1,
+                BLOCK.LANTERN
+            );
+
+            for(let z=-2;z<=2;z++){
+
+                t.set(
+                    w+1,0,z,
+                    BLOCK.COBBLE
+                );
+
+                t.foundation(
+                    w+1,z,
+                    BLOCK.COBBLE
+                );
+            }
+        }
+
+        if(t.variant===2 && !snow){
+
+            t.set(
+                w,3,d-1,
+                BLOCK.AIR
+            );
+
+            t.set(
+                w,4,d-1,
+                BLOCK.AIR
+            );
+
+            t.set(
+                w-1,5,d,
+                BLOCK.AIR
+            );
+
+            t.set(
+                -w+1,1,1,
+                BLOCK.MUSHROOM
+            );
+
+            t.set(
+                -w+1,1,2,
+                BLOCK.MUSHROOM
+            );
+        }
+    }
+
+    tower(t,mountain){
+
+        const r=mountain?4:3;
+
+        const height=mountain
+            ?13+t.variant
+            :10+t.variant;
+
+        const wall=mountain
+            ?BLOCK.STONE_BRICKS
+            :BLOCK.COBBLE;
+
+        t.clear(
+            -r,-r,r,r,
+            height+3
+        );
+
+        t.floor(
+            -r,-r,r,r,
+            BLOCK.STONE_BRICKS,
+            BLOCK.COBBLE
+        );
+
+        for(let y=1;y<=height;y++){
+
+            for(let x=-r;x<=r;x++){
+
+                for(let z=-r;z<=r;z++){
+
+                    if(
+                        Math.abs(x)!==r &&
+                        Math.abs(z)!==r
+                    ){
+                        continue;
+                    }
+
+                    let material=wall;
+
+                    if(
+                        !mountain &&
+                        t.random()<.18
+                    ){
+                        material=BLOCK.MOSS;
+                    }
+
+                    t.set(
+                        x,y,z,
+                        material
+                    );
+                }
+            }
+        }
+
+        t.set(0,1,-r,BLOCK.DOOR);
+
+        t.set(0,2,-r,BLOCK.AIR);
+
+        for(let y=3;y<height;y+=4){
+
+            for(const x of [-r,r]){
+
+                t.set(x,y,0,BLOCK.AIR);
+
+                t.set(x,y+1,0,BLOCK.AIR);
+            }
+
+            t.set(0,y,r,BLOCK.AIR);
+
+            t.set(0,y+1,r,BLOCK.AIR);
+        }
+
+        const floors=[];
+
+        for(let y=4;y<height;y+=4){
+            floors.push(y);
+        }
+
+        floors.push(height);
+
+        for(const y of floors){
+
+            t.fill(
+                -r+1,y,-r+1,
+                r-1,y,r-1,
+                BLOCK.PLANKS
+            );
+
+            t.set(
+                -r+1,y,r-1,
+                BLOCK.AIR
+            );
+
+            t.set(
+                0,y+1,r-1,
+                BLOCK.TORCH
+            );
+        }
+
+        for(let y=1;y<=height+1;y++){
+
+            t.set(
+                -r+1,y,r-1,
+                BLOCK.LADDER
+            );
+        }
+
+        for(let x=-r;x<=r;x++){
+
+            for(let z=-r;z<=r;z++){
+
+                if(
+                    Math.abs(x)!==r &&
+                    Math.abs(z)!==r
+                ){
+                    continue;
+                }
+
+                t.set(
+                    x,height+1,z,
+                    BLOCK.STONE_BRICKS
+                );
+
+                if((x+z)%2===0){
+
+                    t.set(
+                        x,height+2,z,
+                        BLOCK.STONE_BRICKS
+                    );
+                }
+            }
+        }
+
+        t.set(
+            r-1,1,r-1,
+            BLOCK.WORKBENCH
+        );
+
+        t.set(
+            r-2,1,r-1,
+            BLOCK.FURNACE
+        );
+
+        t.set(
+            r-1,1,-r+1,
+            BLOCK.BOOKSHELF
+        );
+
+        t.set(
+            r-1,2,-r+1,
+            BLOCK.BOOKSHELF
+        );
+
+        t.chest(
+            r-1,
+            1,
+            0,
+            "tower"
+        );
+
+        t.chest(
+            r-1,
+            height+1,
+            r-1,
+            "tower"
+        );
+
+        for(const x of [-r,r]){
+
+            for(const z of [-r,r]){
+
+                t.set(
+                    x,height+3,z,
+                    BLOCK.LANTERN
+                );
+            }
+        }
+
+        if(mountain){
+
+            t.floor(
+                -2,-r-3,
+                2,-r-1,
+                BLOCK.STONE_BRICKS,
+                BLOCK.COBBLE
+            );
+
+            for(const x of [-2,2]){
+
+                t.set(
+                    x,1,-r-3,
+                    BLOCK.STONE_BRICKS
+                );
+
+                t.set(
+                    x,2,-r-3,
+                    BLOCK.LANTERN
+                );
+            }
+        }
+    }
+
+    ruins(t){
+
+        const w=5+t.variant;
+
+        const d=5;
+
+        t.clear(
+            -w,-d,w,d,
+            7
+        );
+
+        for(let x=-w;x<=w;x++){
+
+            for(let z=-d;z<=d;z++){
+
+                if(
+                    t.random()<.16 &&
+                    Math.abs(x)<w &&
+                    Math.abs(z)<d
+                ){
+                    continue;
+                }
+
+                const floorMaterial=t.random()<.4
+                    ?BLOCK.MOSS
+                    :BLOCK.STONE_BRICKS;
+
+                t.set(
+                    x,0,z,
+                    floorMaterial
+                );
+
+                t.foundation(
+                    x,z,
+                    BLOCK.COBBLE
+                );
+            }
+        }
+
+        for(let x=-w;x<=w;x++){
+
+            for(let z=-d;z<=d;z++){
+
+                if(
+                    Math.abs(x)!==w &&
+                    Math.abs(z)!==d
+                ){
+                    continue;
+                }
+
+                if(
+                    z===-d &&
+                    Math.abs(x)<=1
+                ){
+                    continue;
+                }
+
+                const h=randomInteger(
+                    t.random,0,5
+                );
+
+                for(let y=1;y<=h;y++){
+
+                    t.set(
+                        x,y,z,
+                        t.random()<.45
+                            ?BLOCK.MOSS
+                            :BLOCK.STONE_BRICKS
+                    );
+                }
+
+                if(
+                    h>0 &&
+                    t.random()<.32
+                ){
+
+                    t.set(
+                        x,h+1,z,
+                        BLOCK.LEAVES
+                    );
+                }
+            }
+        }
+
+        for(const x of [-3,3]){
+
+            for(const z of [-3,3]){
+
+                const h=randomInteger(
+                    t.random,2,6
+                );
+
+                t.set(
+                    x,0,z,
+                    BLOCK.STONE_BRICKS
+                );
+
+                t.foundation(
+                    x,z,
+                    BLOCK.COBBLE
+                );
+
+                t.fill(
+                    x,1,z,
+                    x,h,z,
+                    BLOCK.MOSS
+                );
+
+                t.set(
+                    x,h+1,z,
+                    BLOCK.STONE_BRICKS
+                );
+            }
+        }
+
+        t.fill(
+            -1,0,1,
+            1,0,3,
+            BLOCK.STONE_BRICKS
+        );
+
+        t.fill(
+            -1,1,2,
+            1,1,3,
+            BLOCK.MOSS
+        );
+
+        t.chest(
+            0,2,2,
+            "ruins"
+        );
+
+        t.set(
+            -1,2,2,
+            BLOCK.TORCH
+        );
+
+        t.set(
+            1,2,2,
+            BLOCK.TORCH
+        );
+
+        for(let i=0;i<10;i++){
+
+            const x=randomInteger(
+                t.random,-w+1,w-1
+            );
+
+            const z=randomInteger(
+                t.random,-d+1,d-1
+            );
+
+            if(
+                Math.abs(x)<=1 ||
+                Math.abs(z)<=1
+            ){
+                continue;
+            }
+
+            const p=t.position(x,1,z);
+
+            const existing=t.blocks.get(
+                coordinateKey(
+                    p[0],p[1],p[2]
+                )
+            );
+
+            if(existing && existing.id===BLOCK.AIR){
+
+                t.set(
+                    x,1,z,
+                    t.random()<.5
+                        ?BLOCK.MUSHROOM
+                        :BLOCK.GRASS_PLANT
+                );
+            }
+        }
+    }
+
+    circle(t){
+
+        const radius=6+t.variant;
+
+        t.clear(
+            -radius-1,
+            -radius-1,
+            radius+1,
+            radius+1,
+            8
+        );
+
+        for(let x=-radius-1;x<=radius+1;x++){
+
+            for(let z=-radius-1;z<=radius+1;z++){
+
+                const distance=Math.sqrt(
+                    x*x+z*z
+                );
+
+                if(distance>radius+1){
+                    continue;
+                }
+
+                if(
+                    Math.abs(distance-radius)<.6 ||
+                    distance<2.6
+                ){
+
+                    t.set(
+                        x,0,z,
+                        t.random()<.6
+                            ?BLOCK.MOSS
+                            :BLOCK.STONE_BRICKS
+                    );
+
+                }else{
+
+                    t.set(
+                        x,0,z,
+                        BLOCK.GRASS
+                    );
+                }
+
+                t.foundation(
+                    x,z,
+                    BLOCK.DIRT
+                );
+            }
+        }
+
+        const pillars=10+t.variant*2;
+
+        for(let i=0;i<pillars;i++){
+
+            const angle=i/pillars*Math.PI*2;
+
+            const x=Math.round(
+                Math.cos(angle)*radius
+            );
+
+            const z=Math.round(
+                Math.sin(angle)*radius
+            );
+
+            const h=randomInteger(
+                t.random,3,6
+            );
+
+            t.fill(
+                x,1,z,
+                x,h,z,
+                BLOCK.STONE_BRICKS
+            );
+
+            t.set(
+                x,h,z,
+                BLOCK.MOSS
+            );
+
+            if(i%3===0){
+
+                t.set(
+                    x,h+1,z,
+                    BLOCK.LANTERN
+                );
+            }
+        }
+
+        t.fill(
+            -1,1,-1,
+            1,1,1,
+            BLOCK.STONE_BRICKS
+        );
+
+        t.set(
+            0,2,0,
+            BLOCK.OBSIDIAN
+        );
+
+        t.set(
+            0,3,0,
+            BLOCK.LANTERN
+        );
+
+        t.chest(
+            0,2,1,
+            "circle"
+        );
+
+        for(const x of [-1,1]){
+
+            t.set(
+                x,2,-1,
+                BLOCK.MUSHROOM
+            );
+        }
+    }
+
+    desert(t){
+
+        const r=7+t.variant;
+
+        t.clear(
+            -r-1,-r-1,
+            r+1,r+1,
+            12
+        );
+
+        t.floor(
+            -r,-r,r,r,
+            BLOCK.SANDSTONE,
+            BLOCK.SANDSTONE
+        );
+
+        for(let layer=0;layer<5;layer++){
+
+            const width=r-layer;
+
+            for(let x=-width;x<=width;x++){
+
+                for(let z=-width;z<=width;z++){
+
+                    t.set(
+                        x,layer+1,z,
+                        BLOCK.SANDSTONE
+                    );
+                }
+            }
+        }
+
+        t.fill(
+            -3,1,-3,
+            3,3,3,
+            BLOCK.AIR
+        );
+
+        t.fill(
+            -1,1,-r,
+            1,3,-3,
+            BLOCK.AIR
+        );
+
+        t.fill(
+            -1,4,-r,
+            1,4,-3,
+            BLOCK.SANDSTONE
+        );
+
+        for(const x of [-2,2]){
+
+            t.fill(
+                x,1,-r,
+                x,6,-r,
+                BLOCK.SANDSTONE
+            );
+
+            t.set(
+                x,7,-r,
+                BLOCK.LANTERN
+            );
+
+            t.set(
+                x,3,-r,
+                BLOCK.BRICKS
+            );
+        }
+
+        for(const x of [-r,r]){
+
+            for(const z of [-r,r]){
+
+                t.fill(
+                    x,1,z,
+                    x,7,z,
+                    BLOCK.SANDSTONE
+                );
+
+                t.set(
+                    x,4,z,
+                    BLOCK.BRICKS
+                );
+
+                t.set(
+                    x,8,z,
+                    BLOCK.LANTERN
+                );
+            }
+        }
+
+        t.set(
+            0,0,0,
+            BLOCK.GOLD_BLOCK
+        );
+
+        for(const x of [-2,2]){
+
+            for(const z of [-2,2]){
+
+                t.set(
+                    x,0,z,
+                    BLOCK.BRICKS
+                );
+
+                t.set(
+                    x,1,z,
+                    BLOCK.SANDSTONE
+                );
+
+                t.set(
+                    x,2,z,
+                    BLOCK.TORCH
+                );
+            }
+        }
+
+        t.chest(
+            -1,1,3,
+            "desert"
+        );
+
+        t.chest(
+            1,1,3,
+            "desert"
+        );
+
+        t.set(
+            0,1,3,
+            BLOCK.SANDSTONE
+        );
+
+        t.set(
+            0,2,3,
+            BLOCK.LANTERN
+        );
+
+        t.fill(
+            -1,6,-1,
+            1,6,1,
+            BLOCK.SANDSTONE
+        );
+
+        t.set(
+            0,7,0,
+            BLOCK.LANTERN
+        );
+    }
+}
+
+class StructureManager{
+
+    constructor(
+        application,
+        state,
+        data
+    ){
+
+        this.app=application;
+
+        this.state=state;
+
+        this.seed=String(data.seed);
+
+        this.worldType=data.type||"normal";
+
+        this.world=null;
+
+        this.generator=null;
+
+        this.builder=null;
+
+        this.cache=new Map();
+
+        this.templateCache=new Map();
+
+        this.appliedChunks=new WeakSet();
+
+        this.statistics=new StatisticsManager(
+            state.statistics
+        );
+
+        this.debug=false;
+
+        this.lastCheck=0;
+
+        this.lastDebugCheck=0;
+
+        this.message=new AdventureMessage();
+
+        this.spawnPosition=Array.isArray(
+            data.player?.pos
+        )?data.player.pos:null;
+    }
+
+    connect(world){
+
+        if(!world){
+            return false;
+        }
+
+        if(
+            this.world===world &&
+            this.generator
+        ){
+            return true;
+        }
+
+        const generator=[
+            world.generator,
+            world.gen,
+            world.worldGenerator
+        ].find(
+            candidate=>
+                candidate &&
+                typeof candidate.terrain==="function"
+        );
+
+        if(!generator){
+            return false;
+        }
+
+        this.world=world;
+
+        this.generator=generator;
+
+        this.builder=new StructureGenerator(
+            generator
+        );
+
+        return true;
+    }
+
+    cachePut(cache,key,value,limit){
+
+        if(cache.has(key)){
+            cache.delete(key);
+        }
+
+        cache.set(key,value);
+
+        while(cache.size>limit){
+
+            const oldest=cache.keys().next().value;
+
+            cache.delete(oldest);
+        }
+
+        return value;
+    }
+
+    biomeCategory(terrain){
+
+        const name=String(
+            terrain.biome||""
+        ).toLowerCase();
+
+        if(
+            terrain.h<SEA_LEVEL-2 ||
+            /ocean|океан/.test(name)
+        ){
+            return "ocean";
+        }
+
+        if(
+            /desert|пустын/.test(name) ||
+            terrain.top===BLOCK.SAND &&
+            terrain.h>SEA_LEVEL+2
+        ){
+            return "desert";
+        }
+
+        if(
+            /snow|снег|тундр|ледян/.test(name) ||
+            terrain.top===BLOCK.SNOW
+        ){
+            return "snow";
+        }
+
+        if(
+            /mount|горн|горы/.test(name) ||
+            terrain.h>=75
+        ){
+            return "mountain";
+        }
+
+        if(/swamp|болот/.test(name)){
+            return "swamp";
+        }
+
+        if(
+            /forest|лес|тайг|pine/.test(name)
+        ){
+            return "forest";
+        }
+
+        return "plains";
+    }
+
+    selectType(random,biome){
+
+        switch(biome){
+
+            case "desert":
+
+                return pick(random,[
+                    "desert",
+                    "desert",
+                    "ruins",
+                    "tower"
+                ]);
+
+            case "forest":
+
+                return pick(random,[
+                    "cabin",
+                    "cabin",
+                    "hunter",
+                    "circle",
+                    "ruins"
+                ]);
+
+            case "snow":
+
+                return pick(random,[
+                    "snow",
+                    "snow",
+                    "tower",
+                    "mountain"
+                ]);
+
+            case "mountain":
+
+                return pick(random,[
+                    "mountain",
+                    "mountain",
+                    "tower",
+                    "ruins"
+                ]);
+
+            case "swamp":
+
+                return pick(random,[
+                    "cabin",
+                    "ruins",
+                    "circle"
+                ]);
+
+            case "plains":
+
+                return pick(random,[
+                    "cabin",
+                    "hunter",
+                    "tower",
+                    "ruins",
+                    "circle"
+                ]);
+
+            default:
+
+                return null;
+        }
+    }
+
+    inspectTerrain(x,z,radius,type){
+
+        let lowest=Infinity;
+
+        let highest=-Infinity;
+
+        const heights=[];
+
+        let wet=0;
+
+        const step=2;
+
+        for(let dx=-radius;dx<=radius;dx+=step){
+
+            for(let dz=-radius;dz<=radius;dz+=step){
+
+                const terrain=this.generator.terrain(
+                    x+dx,
+                    z+dz
+                );
+
+                if(
+                    !terrain ||
+                    !Number.isFinite(terrain.h)
+                ){
+                    return null;
+                }
+
+                const h=floor(terrain.h);
+
+                lowest=Math.min(lowest,h);
+
+                highest=Math.max(highest,h);
+
+                heights.push(h);
+
+                if(h<=SEA_LEVEL){
+                    wet++;
+                }
+            }
+        }
+
+        if(heights.length===0){
+            return null;
+        }
+
+        const maxDifference=type==="mountain"
+            ?8
+            :type==="tower"
+                ?5
+                :type==="ruins"
+                    ?5
+                    :4;
+
+        if(highest-lowest>maxDifference){
+            return null;
+        }
+
+        if(
+            wet/heights.length>.12 &&
+            type!=="mountain"
+        ){
+            return null;
+        }
+
+        heights.sort((a,b)=>a-b);
+
+        const median=heights[
+            floor(heights.length/2)
+        ];
+
+        const y=Math.max(
+            SEA_LEVEL+1,
+            Math.min(
+                highest,
+                median+1
+            )
+        );
+
+        if(
+            y<4 ||
+            y>WORLD_HEIGHT-20
+        ){
+            return null;
+        }
+
+        return {
+            y,
+            lowest,
+            highest
+        };
+    }
+
+    createRecord(rx,rz){
+
+        const name=regionKey(rx,rz);
+
+        if(
+            this.state.protectedRegions[name]
+        ){
+            return null;
+        }
+
+        if(
+            hasOwn(this.state.structures,name)
+        ){
+            return this.state.structures[name];
+        }
+
+        const seed=hashText(
+            this.seed+
+            ":structure-region:"+
+            rx+":"+rz
+        );
+
+        const random=makeRandom(seed);
+
+        if(random()>.86){
+            return null;
+        }
+
+        for(let attempt=0;attempt<6;attempt++){
+
+            const x=rx*REGION_SIZE+
+                randomInteger(
+                    random,22,105
+                );
+
+            const z=rz*REGION_SIZE+
+                randomInteger(
+                    random,22,105
+                );
+
+            const terrain=this.generator.terrain(
+                x,z
+            );
+
+            if(!terrain){
+                continue;
+            }
+
+            const biome=this.biomeCategory(
+                terrain
+            );
+
+            const type=this.selectType(
+                random,
+                biome
+            );
+
+            if(!type){
+                continue;
+            }
+
+            const variant=randomInteger(
+                random,0,2
+            );
+
+            const rotation=randomInteger(
+                random,0,3
+            );
+
+            const radius=type==="desert"
+                ?11
+                :type==="circle"
+                    ?10
+                    :type==="ruins"
+                        ?8
+                        :7;
+
+            const surface=this.inspectTerrain(
+                x,z,radius,type
+            );
+
+            if(!surface){
+                continue;
+            }
+
+            if(this.spawnPosition){
+
+                const dx=x-this.spawnPosition[0];
+
+                const dz=z-this.spawnPosition[2];
+
+                if(
+                    dx*dx+dz*dz<
+                    (radius+5)*(radius+5)
+                ){
+                    continue;
+                }
+            }
+
+            return {
+                id:hashText(
+                    this.seed+
+                    ":site:"+
+                    rx+":"+rz+
+                    ":"+attempt
+                ).toString(36)+
+                "-"+rx+"-"+rz,
+
+                rx,
+                rz,
+
+                x,
+                y:surface.y,
+                z,
+
+                type,
+                biome,
+                variant,
+                rotation,
+                radius,
+
+                version:1
+            };
+        }
+
+        return null;
+    }
+
+    record(rx,rz){
+
+        const key=regionKey(rx,rz);
+
+        if(this.cache.has(key)){
+            return this.cache.get(key);
+        }
+
+        const result=this.createRecord(
+            rx,rz
+        );
+
+        return this.cachePut(
+            this.cache,
+            key,
+            result,
+            256
+        );
+    }
+
+    template(record){
+
+        const key=record.id;
+
+        if(this.templateCache.has(key)){
+
+            return this.templateCache.get(key);
+        }
+
+        return this.cachePut(
+            this.templateCache,
+            key,
+            this.builder.build(record),
+            40
+        );
+    }
+
+    remember(record){
+
+        const key=regionKey(
+            record.rx,
+            record.rz
+        );
+
+        if(
+            !hasOwn(this.state.structures,key)
+        ){
+
+            this.state.structures[key]=record;
+
+            this.statistics.add(
+                "generatedStructures"
+            );
+        }
+    }
+
+    changed(changes,index){
+
+        if(!changes){
+            return false;
+        }
+
+        if(changes instanceof Map){
+            return changes.has(index);
+        }
+
+        return hasOwn(changes,index);
+    }
+
+    initializeChest(key,tableName){
+
+        if(
+            this.state.initializedChests[key]
+        ){
+            return;
+        }
+
+        if(
+            !this.world.chests ||
+            typeof this.world.chests!=="object"
+        ){
+            return;
+        }
+
+        if(
+            hasOwn(this.world.chests,key)
+        ){
+
+            this.state.initializedChests[key]=true;
+
+            return;
+        }
+
+        const table=LOOT_TABLES[tableName];
+
+        if(!table){
+            return;
+        }
+
+        const seed=hashText(
+            this.seed+
+            ":loot:"+
+            key+
+            ":"+tableName
+        );
+
+        const content=table.generate(
+            seed,
+            this.app.reg
+        );
+
+        this.world.chests[key]=content;
+
+        this.state.initializedChests[key]=true;
+    }
+
+    isFoundationGround(id){
+
+        return (
+            id!==BLOCK.AIR &&
+            id!==BLOCK.WATER &&
+            id!==BLOCK.LAVA &&
+            id!==BLOCK.LEAVES &&
+            id!==BLOCK.PINE_LEAVES &&
+            id!==BLOCK.GRASS_PLANT &&
+            id!==BLOCK.FLOWERS &&
+            id!==BLOCK.MUSHROOM &&
+            id!==BLOCK.OAK &&
+            id!==BLOCK.PINE &&
+            id!==BLOCK.BIRCH
+        );
+    }
+
+    apply(chunk,cx,cz){
+
+        if(
+            !chunk ||
+            !chunk.data ||
+            chunk.data.length<32768 ||
+            this.appliedChunks.has(chunk)
+        ){
+            return false;
+        }
+
+        if(
+            !this.generator ||
+            !this.builder ||
+            !this.world
+        ){
+            return false;
+        }
+
+        const rx=floor(
+            cx*16/REGION_SIZE
+        );
+
+        const rz=floor(
+            cz*16/REGION_SIZE
+        );
+
+        const record=this.record(
+            rx,rz
+        );
+
+        if(!record){
+
+            this.appliedChunks.add(chunk);
+
+            return false;
+        }
+
+        const minX=cx*16;
+        const maxX=minX+15;
+
+        const minZ=cz*16;
+        const maxZ=minZ+15;
+
+        const radius=record.radius+1;
+
+        if(
+            record.x+radius<minX ||
+            record.x-radius>maxX ||
+            record.z+radius<minZ ||
+            record.z-radius>maxZ
+        ){
+
+            this.appliedChunks.add(chunk);
+
+            return false;
+        }
+
+        const template=this.template(
+            record
+        );
+
+        const name=regionKey(cx,cz);
+
+        const section=template.chunks.get(
+            name
+        );
+
+        if(!section){
+
+            this.appliedChunks.add(chunk);
+
+            return false;
+        }
+
+        const changes=this.world.changes?.[name];
+
+        const columns=new Set();
+
+        let modified=false;
+
+        const write=(x,y,z,id)=>{
+
+            if(
+                y<=0 ||
+                y>=WORLD_HEIGHT
+            ){
+                return false;
+            }
+
+            const index=chunkIndex(
+                x,y,z
+            );
+
+            if(
+                this.changed(changes,index)
+            ){
+                return false;
+            }
+
+            const previous=chunk.data[index];
+
+            if(
+                previous===BLOCK.BEDROCK
+            ){
+                return false;
+            }
+
+            if(
+                previous===BLOCK.CHEST &&
+                id!==BLOCK.CHEST
+            ){
+
+                const chestKey=coordinateKey(
+                    x,y,z
+                );
+
+                if(
+                    this.world.chests &&
+                    hasOwn(
+                        this.world.chests,
+                        chestKey
+                    )
+                ){
+                    return false;
+                }
+            }
+
+            if(previous!==id){
+
+                chunk.data[index]=id;
+
+                columns.add(
+                    (x&15)+((z&15)<<4)
+                );
+
+                modified=true;
+            }
+
+            return true;
+        };
+
+        for(const column of section.foundations){
+
+            const x=column.x;
+
+            const z=column.z;
+
+            for(
+                let y=column.y-1;
+                y>=1;
+                y--
+            ){
+
+                const index=chunkIndex(
+                    x,y,z
+                );
+
+                if(
+                    this.changed(changes,index)
+                ){
+                    break;
+                }
+
+                if(
+                    this.isFoundationGround(
+                        chunk.data[index]
+                    )
+                ){
+                    break;
+                }
+
+                write(
+                    x,y,z,
+                    column.id
+                );
+            }
+        }
+
+        for(const block of section.blocks){
+
+            const written=write(
+                block.x,
+                block.y,
+                block.z,
+                block.id
+            );
+
+            if(
+                written &&
+                block.id===BLOCK.CHEST
+            ){
+
+                const chestKey=coordinateKey(
+                    block.x,
+                    block.y,
+                    block.z
+                );
+
+                const tableName=template.chests.get(
+                    chestKey
+                );
+
+                if(tableName){
+
+                    this.initializeChest(
+                        chestKey,
+                        tableName
+                    );
+                }
+            }
+        }
+
+        if(chunk.heights){
+
+            for(const column of columns){
+
+                let height=0;
+
+                for(
+                    let y=WORLD_HEIGHT-1;
+                    y>=0;
+                    y--
+                ){
+
+                    const id=chunk.data[
+                        column+(y<<8)
+                    ];
+
+                    if(id!==BLOCK.AIR){
+
+                        height=y;
+
+                        break;
+                    }
+                }
+
+                chunk.heights[column]=height;
+            }
+        }
+
+        this.remember(record);
+
+        this.appliedChunks.add(chunk);
+
+        return modified;
+    }
+
+    discover(position){
+
+        const rx=floor(
+            position.x/REGION_SIZE
+        );
+
+        const rz=floor(
+            position.z/REGION_SIZE
+        );
+
+        for(let dx=-1;dx<=1;dx++){
+
+            for(let dz=-1;dz<=1;dz++){
+
+                const key=regionKey(
+                    rx+dx,
+                    rz+dz
+                );
+
+                const record=this.state.structures[
+                    key
+                ];
+
+                if(!record){
+                    continue;
+                }
+
+                if(
+                    this.state.discovered[
+                        record.id
+                    ]
+                ){
+                    continue;
+                }
+
+                const x=position.x-record.x;
+
+                const y=position.y-record.y;
+
+                const z=position.z-record.z;
+
+                const distance=Math.sqrt(
+                    x*x+y*y+z*z
+                );
+
+                if(
+                    distance>record.radius+13
+                ){
+                    continue;
+                }
+
+                this.state.discovered[
+                    record.id
+                ]={
+                    name:STRUCTURE_NAMES[
+                        record.type
+                    ],
+                    type:record.type,
+                    x:record.x,
+                    y:record.y,
+                    z:record.z,
+                    discoveredAt:Date.now()
+                };
+
+                this.statistics.add(
+                    "discoveredStructures"
+                );
+
+                this.message.show(
+                    STRUCTURE_NAMES[
+                        record.type
+                    ],
+                    "Обнаружено новое место"
+                );
+
+                return;
+            }
+        }
+    }
+
+    nearest(position,type=null,radius=5){
+
+        if(!this.generator){
+            return [];
+        }
+
+        radius=clampValue(
+            floor(radius),
+            1,12
+        );
+
+        const rx=floor(
+            position.x/REGION_SIZE
+        );
+
+        const rz=floor(
+            position.z/REGION_SIZE
+        );
+
+        const result=[];
+
+        for(let dx=-radius;dx<=radius;dx++){
+
+            for(let dz=-radius;dz<=radius;dz++){
+
+                const record=this.record(
+                    rx+dx,
+                    rz+dz
+                );
+
+                if(!record){
+                    continue;
+                }
+
+                if(
+                    type &&
+                    record.type!==type
+                ){
+                    continue;
+                }
+
+                const x=record.x-position.x;
+
+                const z=record.z-position.z;
+
+                result.push({
+                    ...record,
+
+                    name:STRUCTURE_NAMES[
+                        record.type
+                    ],
+
+                    distance:Math.round(
+                        Math.sqrt(
+                            x*x+z*z
+                        )
+                    )
+                });
+            }
+        }
+
+        result.sort(
+            (a,b)=>a.distance-b.distance
+        );
+
+        return result;
+    }
+
+    updateDebug(position){
+
+        const element=document.getElementById(
+            "vcAdventureDebug"
+        );
+
+        if(!this.debug){
+
+            element.style.display="none";
+
+            return;
+        }
+
+        const rx=floor(
+            position.x/REGION_SIZE
+        );
+
+        const rz=floor(
+            position.z/REGION_SIZE
+        );
+
+        const record=this.record(rx,rz);
+
+        const lines=[
+            "VOXELCRAFT ADVENTURE "+VERSION,
+            "",
+            "Регион: "+rx+", "+rz,
+
+            "Позиция: "+
+                floor(position.x)+" "+
+                floor(position.y)+" "+
+                floor(position.z),
+
+            "Доступных шаблонов: "+
+                this.templateCache.size,
+
+            "Кэш регионов: "+
+                this.cache.size,
+
+            "Создано построек: "+
+                this.state.statistics.generatedStructures,
+
+            "Открыто построек: "+
+                this.state.statistics.discoveredStructures,
+
+            "Сундуков с добычей: "+
+                Object.keys(
+                    this.state.initializedChests
+                ).length,
+
+            "Защищённых регионов: "+
+                Object.keys(
+                    this.state.protectedRegions
+                ).length,
+
+            ""
+        ];
+
+        if(record){
+
+            lines.push(
+                "Структура региона:",
+                STRUCTURE_NAMES[record.type],
+
+                "Координаты: "+
+                    record.x+" "+
+                    record.y+" "+
+                    record.z,
+
+                "Вариант: "+
+                    (record.variant+1),
+
+                "Поворот: "+
+                    record.rotation*90+"°"
+            );
+
+        }else{
+
+            lines.push(
+                "В этом регионе нет структуры."
+            );
+        }
+
+        element.textContent=lines.join("\n");
+
+        element.style.display="block";
+    }
+
+    update(dt){
+
+        if(
+            this.app.state!=="play" ||
+            !this.app.player ||
+            this.app.preview
+        ){
+            return;
+        }
+
+        const position=
+            this.app.player.pos ||
+            this.app.player.position;
+
+        if(
+            !position ||
+            !Number.isFinite(position.x)
+        ){
+            return;
+        }
+
+        this.statistics.updatePosition(
+            position
+        );
+
+        this.lastCheck+=dt;
+
+        this.lastDebugCheck+=dt;
+
+        if(this.lastCheck>=.4){
+
+            this.lastCheck=0;
+
+            this.discover(position);
+        }
+
+        if(
+            this.debug &&
+            this.lastDebugCheck>=.3
+        ){
+
+            this.lastDebugCheck=0;
+
+            this.updateDebug(position);
+        }
+    }
+
+    dispose(){
+
+        this.cache.clear();
+
+        this.templateCache.clear();
+
+        clearTimeout(this.message.timer);
+
+        this.message.element.classList.remove(
+            "visible"
+        );
+
+        document.getElementById(
+            "vcAdventureDebug"
+        ).style.display="none";
+
+        this.world=null;
+
+        this.generator=null;
+
+        this.builder=null;
+    }
+}
+
+let activeManager=null;
+
+let pendingManager=null;
+
+let loadingAdventure=false;
+
+const originalLoad=Game.prototype.load;
+
+const originalSnapshot=Game.prototype.snapshot;
+
+const originalSimulate=Game.prototype.simulate;
+
+const originalEnsure=ChunkManager.prototype.ensure;
+
+if(
+    typeof originalLoad!=="function" ||
+    typeof originalSnapshot!=="function" ||
+    typeof originalSimulate!=="function" ||
+    typeof originalEnsure!=="function"
+){
+
+    console.error(
+        "VoxelCraft Adventure: несовместимая версия движка."
+    );
+
+    return;
+}
+
+function findWorld(manager){
+
+    const direct=[
+        manager.world,
+        manager.w,
+        game.world
+    ];
+
+    for(const candidate of direct){
+
+        if(
+            candidate &&
+            typeof candidate.get==="function" &&
+            typeof candidate.set==="function"
+        ){
+            return candidate;
+        }
+    }
+
+    return null;
+}
+
+function findChunkManager(world){
+
+    if(!world){
+        return null;
+    }
+
+    const direct=[
+        world.manager,
+        world.chunkManager,
+        world.cm,
+        world.chunks
+    ];
+
+    for(const candidate of direct){
+
+        if(
+            candidate &&
+            candidate.chunks instanceof Map &&
+            typeof candidate.ensure==="function"
+        ){
+            return candidate;
+        }
+    }
+
+    for(const key of Object.keys(world)){
+
+        const value=world[key];
+
+        if(value instanceof ChunkManager){
+            return value;
+        }
+    }
+
+    return null;
+}
+
+function markForRebuild(manager,cx,cz){
+
+    if(
+        !(manager.dirty instanceof Set)
+    ){
+        return;
+    }
+
+    const positions=[
+        [cx,cz],
+        [cx+1,cz],
+        [cx-1,cz],
+        [cx,cz+1],
+        [cx,cz-1]
+    ];
+
+    for(const position of positions){
+
+        const key=regionKey(
+            position[0],
+            position[1]
+        );
+
+        if(
+            manager.chunks instanceof Map &&
+            manager.chunks.has(key)
+        ){
+            manager.dirty.add(key);
+        }
+    }
+}
+
+ChunkManager.prototype.ensure=function(cx,cz,...args){
+
+    const result=originalEnsure.call(
+        this,cx,cz,...args
+    );
+
+    const adventure=
+        pendingManager ||
+        activeManager;
+
+    if(!adventure){
+        return result;
+    }
+
+    if(
+        !Number.isFinite(cx) ||
+        !Number.isFinite(cz)
+    ){
+        return result;
+    }
+
+    if(
+        game.preview &&
+        !loadingAdventure
+    ){
+        return result;
+    }
+
+    try{
+
+        const world=findWorld(this);
+
+        if(!world){
+            return result;
+        }
+
+        if(
+            adventure.world &&
+            adventure.world!==world
+        ){
+            return result;
+        }
+
+        if(!adventure.connect(world)){
+            return result;
+        }
+
+        const chunk=result?.data
+            ?result
+            :this.chunks?.get(
+                regionKey(cx,cz)
+            );
+
+        if(!chunk){
+            return result;
+        }
+
+        const modified=adventure.apply(
+            chunk,cx,cz
+        );
+
+        if(modified){
+
+            markForRebuild(
+                this,cx,cz
+            );
+        }
+
+    }catch(error){
+
+        console.error(
+            "VoxelCraft Adventure: ошибка создания структуры.",
+            error
+        );
+    }
+
+    return result;
+};
+
+Game.prototype.load=async function(data,...args){
+
+    const state=SaveMigrationManager.migrate(
+        data
+    );
+
+    if(activeManager){
+
+        activeManager.dispose();
+
+        activeManager=null;
+    }
+
+    const manager=new StructureManager(
+        this,
+        state,
+        data
+    );
+
+    pendingManager=manager;
+
+    loadingAdventure=true;
+
+    try{
+
+        const result=await originalLoad.call(
+            this,
+            data,
+            ...args
+        );
+
+        activeManager=manager;
+
+        if(this.world){
+
+            if(manager.world!==this.world){
+
+                manager.world=null;
+
+                manager.generator=null;
+
+                manager.builder=null;
+
+                manager.appliedChunks=new WeakSet();
+
+                manager.cache.clear();
+
+                manager.templateCache.clear();
+            }
+
+            if(manager.connect(this.world)){
+
+                const chunks=findChunkManager(
+                    this.world
+                );
+
+                if(
+                    chunks &&
+                    chunks.chunks instanceof Map
+                ){
+
+                    for(
+                        const [key,chunk]
+                        of chunks.chunks
+                    ){
+
+                        const parts=key.split(",");
+
+                        const cx=Number(parts[0]);
+
+                        const cz=Number(parts[1]);
+
+                        if(
+                            !Number.isFinite(cx) ||
+                            !Number.isFinite(cz)
+                        ){
+                            continue;
+                        }
+
+                        if(
+                            manager.apply(
+                                chunk,cx,cz
+                            )
+                        ){
+
+                            markForRebuild(
+                                chunks,cx,cz
+                            );
+                        }
+                    }
+                }
+
+            }else{
+
+                console.warn(
+                    "VoxelCraft Adventure: генератор мира не найден."
+                );
+            }
+        }
+
+        this.adventure=manager;
+
+        return result;
+
+    }catch(error){
+
+        manager.dispose();
+
+        throw error;
+
+    }finally{
+
+        pendingManager=null;
+
+        loadingAdventure=false;
+    }
+};
+
+Game.prototype.snapshot=function(...args){
+
+    const data=originalSnapshot.apply(
+        this,args
+    );
+
+    const manager=
+        pendingManager ||
+        activeManager;
+
+    if(data && manager){
+
+        data.adventure=manager.state;
+
+        data.adventureVersion=VERSION;
+    }
+
+    return data;
+};
+
+Game.prototype.simulate=function(dt,...args){
+
+    const result=originalSimulate.call(
+        this,dt,...args
+    );
+
+    if(
+        activeManager &&
+        !this.preview
+    ){
+
+        activeManager.update(dt);
+    }
+
+    return result;
+};
+
+const DEV_TOOLS={
+    enabled:false
+};
+
+document.addEventListener(
+    "keydown",
+    event=>{
+
+        if(
+            !DEV_TOOLS.enabled ||
+            !activeManager ||
+            event.repeat
+        ){
+            return;
+        }
+
+        if(
+            event.code==="F6" &&
+            game.state==="play"
+        ){
+
+            event.preventDefault();
+
+            activeManager.debug=
+                !activeManager.debug;
+
+            const position=
+                game.player?.pos ||
+                game.player?.position;
+
+            if(position){
+
+                activeManager.updateDebug(
+                    position
+                );
+            }
+        }
+
+        if(
+            event.code==="F7" &&
+            game.state==="play"
+        ){
+
+            event.preventDefault();
+
+            const position=
+                game.player?.pos ||
+                game.player?.position;
+
+            if(!position){
+                return;
+            }
+
+            const nearby=activeManager.nearest(
+                position,
+                null,
+                2
+            );
+
+            if(nearby.length){
+
+                const record=nearby[0];
+
+                activeManager.message.show(
+                    record.name,
+
+                    "X: "+record.x+
+                    "  Y: "+record.y+
+                    "  Z: "+record.z+
+                    "  •  "+record.distance+" блоков",
+
+                    7000
+                );
+
+            }else{
+
+                activeManager.message.show(
+                    "Постройки не найдены",
+                    "Увеличьте область поиска."
+                );
+            }
+        }
+    }
+);
+
+window.VoxelCraftAdventure={
+
+    version:VERSION,
+
+    classes:{
+
+        StructureManager,
+
+        StructureGenerator,
+
+        StructureTemplate,
+
+        LootTable,
+
+        StatisticsManager,
+
+        SaveMigrationManager
+    },
+
+    rarity:RARITY,
+
+    lootTables:LOOT_TABLES,
+
+    structureNames:STRUCTURE_NAMES,
+
+    get manager(){
+
+        return activeManager;
+    },
+
+    get statistics(){
+
+        return activeManager
+            ?activeManager.state.statistics
+            :null;
+    },
+
+    get discovered(){
+
+        return activeManager
+            ?activeManager.state.discovered
+            :null;
+    },
+
+    enableDebug(enabled=true){
+
+        DEV_TOOLS.enabled=Boolean(
+            enabled
+        );
+
+        if(
+            !DEV_TOOLS.enabled &&
+            activeManager
+        ){
+
+            activeManager.debug=false;
+
+            document.getElementById(
+                "vcAdventureDebug"
+            ).style.display="none";
+        }
+
+        console.info(
+            "Режим разработчика: "+
+            (
+                DEV_TOOLS.enabled
+                    ?"включён"
+                    :"выключен"
+            )
+        );
+    },
+
+    locate(type=null,radius=4){
+
+        if(
+            !DEV_TOOLS.enabled ||
+            !activeManager
+        ){
+
+            console.warn(
+                "Сначала включите режим разработчика."
+            );
+
+            return [];
+        }
+
+        const position=
+            game.player?.pos ||
+            game.player?.position;
+
+        if(!position){
+            return [];
+        }
+
+        const records=activeManager.nearest(
+            position,
+            type,
+            radius
+        );
+
+        console.table(
+            records.map(record=>({
+                Название:record.name,
+                X:record.x,
+                Y:record.y,
+                Z:record.z,
+                Расстояние:record.distance,
+                Вариант:record.variant+1
+            }))
+        );
+
+        return records;
+    },
+
+    testLoot(tableName="tower",seed=12345){
+
+        if(!DEV_TOOLS.enabled){
+            return [];
+        }
+
+        const table=LOOT_TABLES[tableName];
+
+        if(!table){
+            return [];
+        }
+
+        const slots=table.generate(
+            hashText(seed),
+            game.reg
+        );
+
+        console.table(
+            slots
+                .filter(Boolean)
+                .map(stack=>({
+
+                    ID:stack.id,
+
+                    Предмет:
+                        game.reg.get(stack.id)?.name ||
+                        String(stack.id),
+
+                    Количество:stack.n,
+
+                    Прочность:stack.dur??"—"
+                }))
+        );
+
+        return slots;
+    },
+
+    validateLoot(){
+
+        if(!DEV_TOOLS.enabled){
+            return null;
+        }
+
+        const report=[];
+
+        for(
+            const [name,table]
+            of Object.entries(LOOT_TABLES)
+        ){
+
+            let failures=0;
+
+            const combinations=new Set();
+
+            for(let i=0;i<200;i++){
+
+                const seed=hashText(
+                    name+":"+i
+                );
+
+                const a=table.generate(
+                    seed,game.reg
+                );
+
+                const b=table.generate(
+                    seed,game.reg
+                );
+
+                if(
+                    JSON.stringify(a)!==
+                    JSON.stringify(b)
+                ){
+                    failures++;
+                }
+
+                const items=a.filter(Boolean);
+
+                if(
+                    items.length<table.minimum ||
+                    items.length>table.maximum+1
+                ){
+                    failures++;
+                }
+
+                for(const item of items){
+
+                    if(
+                        item.n<1 ||
+                        item.n>game.reg.max(item.id)
+                    ){
+                        failures++;
+                    }
+                }
+
+                combinations.add(
+                    JSON.stringify(a)
+                );
+            }
+
+            report.push({
+
+                Таблица:name,
+
+                Проверок:200,
+
+                Ошибок:failures,
+
+                Вариантов:combinations.size
+            });
+        }
+
+        console.table(report);
+
+        return report;
+    },
+
+    validateTemplates(){
+
+        if(
+            !DEV_TOOLS.enabled ||
+            !activeManager ||
+            !activeManager.builder
+        ){
+            return null;
+        }
+
+        const results=[];
+
+        for(
+            const type
+            of Object.keys(STRUCTURE_NAMES)
+        ){
+
+            let errors=0;
+
+            let maximumBlocks=0;
+
+            let maximumChunks=0;
+
+            for(let variant=0;variant<3;variant++){
+
+                for(let rotation=0;rotation<4;rotation++){
+
+                    const record={
+
+                        id:"validation-"+
+                            type+"-"+
+                            variant+"-"+
+                            rotation,
+
+                        type,
+                        variant,
+                        rotation,
+
+                        x:15,
+                        y:55,
+                        z:15,
+
+                        rx:0,
+                        rz:0,
+
+                        radius:12
+                    };
+
+                    const template=
+                        activeManager.builder.build(
+                            record
+                        );
+
+                    let count=0;
+
+                    const occupied=new Set();
+
+                    for(
+                        const [chunkName,section]
+                        of template.chunks
+                    ){
+
+                        for(
+                            const block
+                            of section.blocks
+                        ){
+
+                            count++;
+
+                            const actualChunk=regionKey(
+                                floor(block.x/16),
+                                floor(block.z/16)
+                            );
+
+                            if(
+                                actualChunk!==chunkName
+                            ){
+                                errors++;
+                            }
+
+                            if(
+                                block.y<1 ||
+                                block.y>=128
+                            ){
+                                errors++;
+                            }
+
+                            const key=coordinateKey(
+                                block.x,
+                                block.y,
+                                block.z
+                            );
+
+                            if(occupied.has(key)){
+                                errors++;
+                            }
+
+                            occupied.add(key);
+
+                            if(
+                                block.id!==0 &&
+                                !game.reg.get(block.id)
+                            ){
+                                errors++;
+                            }
+                        }
+                    }
+
+                    if(
+                        template.chests.size===0
+                    ){
+                        errors++;
+                    }
+
+                    for(
+                        const table
+                        of template.chests.values()
+                    ){
+
+                        if(!LOOT_TABLES[table]){
+                            errors++;
+                        }
+                    }
+
+                    maximumBlocks=Math.max(
+                        maximumBlocks,
+                        count
+                    );
+
+                    maximumChunks=Math.max(
+                        maximumChunks,
+                        template.chunks.size
+                    );
+                }
+            }
+
+            results.push({
+
+                Структура:STRUCTURE_NAMES[type],
+
+                Проверок:12,
+
+                Ошибок:errors,
+
+                МаксимумБлоков:maximumBlocks,
+
+                МаксимумЧанков:maximumChunks
+            });
+        }
+
+        console.table(results);
+
+        return results;
+    }
+};
+
+console.info(
+    "VoxelCraft Adventure "+
+    VERSION+
+    " — система структур подключена."
+);
+
+})();
+</script>
+
 <style>
 #vcMulti{position:fixed;left:12px;top:12px;right:auto;z-index:10000;background:#173536ee;border:2px solid #8aa98b;padding:8px;color:#fff;font:14px Consolas,monospace;max-width:270px}#vcMulti button,#vcMulti input{padding:6px;min-height:32px;margin:2px}#vcMulti .vcrow{display:flex;gap:3px}#vcStatus{font-size:12px;margin-top:4px;color:#d5e8ae}.vcrooms{max-height:150px;overflow:auto;border-top:1px solid #8aa98b;margin:5px 0}.vcroomitem{display:block;width:100%;text-align:left;background:#284c43;margin:3px 0;padding:6px!important;font-size:12px}.vcroomitem span{float:right;color:#d5e8ae}
 </style>
@@ -14379,13 +14381,13 @@ try{
  document.getElementById('vcRefresh').onclick=refreshRooms;
  document.getElementById('vcCreate').onclick=async()=>{const name=document.getElementById('vcServerName').value.trim();if(!name){say('Введите название мира');return}try{const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось создать');document.getElementById('vcRoom').value=data.room.id;say('Сервер создан · код для друзей: '+data.room.id+' · загрузка мира…');await refreshRooms();document.getElementById('vcConnect').click()}catch(e){say(e.message)}};
  function makeAvatar(p){
-   if(!window.game?.scene)return;
+   if(typeof game==="undefined"||!game.scene)return;
    let body=new THREE.Mesh(new THREE.BoxGeometry(.65,1.7,.4),new THREE.MeshLambertMaterial({color:0x54c9c3}));
    body.position.set(p.x,p.y+.85,p.z); body.userData.playerName=p.name;
    game.scene.add(body); peers.set(p.id,body);
  }
  function update(p){let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.position.set(p.x,p.y+.85,p.z);m.rotation.y=p.yaw||0}}
- function remove(id){const m=peers.get(id);if(m&&window.game?.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id)}
+ function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id)}
  document.getElementById('vcConnect').onclick=()=>{
    if(socket&&socket.readyState<2)return;
    const proto=location.protocol==='https:'?'wss:':'ws:';
@@ -14394,7 +14396,7 @@ try{
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=e=>{let m;try{m=JSON.parse(e.data)}catch{return}
      if(m.type==='error'){say(m.message);socket.close();return}
-     if(m.type==='welcome'){self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&window.game)game.load({...m.world,multiplayer:true});else say('Сервер не передал данные мира')}
+     if(m.type==='welcome'){self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined")game.load({...m.world,multiplayer:true});else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='position')update(m.player);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
@@ -14403,7 +14405,7 @@ try{
    socket.onerror=()=>say('Ошибка соединения — проверьте адрес Render');
  };
  document.getElementById('vcDisconnect').onclick=()=>socket?.close();
- function tick(){requestAnimationFrame(tick);if(!socket||socket.readyState!==1||!window.game?.player||game.state!=='play')return;
+ function tick(){requestAnimationFrame(tick);if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player||game.state!=='play')return;
    const now=performance.now();if(now-lastSent<80)return;lastSent=now;
    const p=game.player.pos;socket.send(JSON.stringify({type:'position',x:p.x,y:p.y,z:p.z,yaw:game.player.yaw}));
  }
