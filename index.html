@@ -15490,11 +15490,13 @@ console.info(
  const playerList=document.createElement('div');playerList.id='vcPlayerList';playerList.hidden=true;document.body.appendChild(playerList);
  let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), queuedBlockUpdates=new Map(), queuedItemMessages=[], queuedMobMessages=[], containerRevisions=new Map(), containerOpening=new Set(), pendingContainerEdits=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastPing=0, pingNonce='', pingSentAt=0, pingMs=null, pingJitter=0, lastFrame=performance.now();
  function loadPlayerId(){
+   // A localStorage identity is shared by every tab, causing legitimate second
+   // tabs to be rejected as a duplicate profile. Keep identity per tab instead.
    try{
-     let id=localStorage.getItem('VoxelCraftPlayerId');
+     let id=sessionStorage.getItem('VoxelCraftPlayerId');
      if(!id||!/^[a-zA-Z0-9_-]{8,64}$/.test(id)){
        id=window.crypto?.randomUUID?window.crypto.randomUUID(): ('vc-'+Math.random().toString(36).slice(2)+Date.now().toString(36));
-       localStorage.setItem('VoxelCraftPlayerId',id);
+       sessionStorage.setItem('VoxelCraftPlayerId',id);
      }
      return id;
    }catch{return 'vc-'+Math.random().toString(36).slice(2)+Date.now().toString(36)}
