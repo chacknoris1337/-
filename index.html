@@ -4799,6 +4799,7 @@ class Player{
      w.chests[k]=Array(27).fill(null);
     }
 
+    if(game.data.multiplayer)window.VoxelCraftNetwork?.openContainer(k,w.chests[k]);
     game.ui.openInventory(
      "chest",
      k
@@ -9022,6 +9023,10 @@ class UIManager{
 
  slotClick(arr,i,kind,split,quick){
 
+  const sharedChest=game.data.multiplayer&&this.context==="chest";
+  const containerKey=this.storageKey;
+  if(sharedChest&&(containerOpening.has(containerKey)||[...pendingContainerEdits.values()].some(entry=>entry.key===containerKey)))return;
+  const before=sharedChest?{inventory:copySlots(game.player.inventory.slots),armor:copySlots(game.player.inventory.armor),chest:copySlots(this.storage),cursor:this.cursor?{...this.cursor}:null}:null;
   const inv=game.player.inventory;
 
   const stack=arr[i];
@@ -9213,6 +9218,7 @@ class UIManager{
    }
   }
 
+  if(sharedChest)window.VoxelCraftNetwork?.updateContainer(containerKey,this.storage,before);
   game.audio.play("ui");
 
   this.hud();
@@ -15491,7 +15497,7 @@ console.info(
 (()=>{
  const panel=document.getElementById('vcForm'), status=document.getElementById('vcStatus');
  const playerList=document.createElement('div');playerList.id='vcPlayerList';playerList.hidden=true;document.body.appendChild(playerList);
- let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), queuedBlockUpdates=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastPing=0, pingNonce='', pingSentAt=0, pingMs=null, pingJitter=0, lastFrame=performance.now();
+ let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), queuedBlockUpdates=new Map(), containerRevisions=new Map(), containerOpening=new Set(), pendingContainerEdits=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastPing=0, pingNonce='', pingSentAt=0, pingMs=null, pingJitter=0, lastFrame=performance.now();
  function loadPlayerId(){
    try{
      let id=localStorage.getItem('VoxelCraftPlayerId');
@@ -15506,6 +15512,10 @@ console.info(
  const say=t=>status.textContent=t;
  const chatLog=document.getElementById('vcChatLog'),chatInput=document.getElementById('vcChatInput');
  function addChat(name,text){const row=document.createElement('div');row.textContent=name+': '+text;chatLog.appendChild(row);while(chatLog.children.length>60)chatLog.firstChild.remove();chatLog.scrollTop=chatLog.scrollHeight}
+ function copySlots(slots){return Array.isArray(slots)?slots.map(stack=>stack?{...stack}:null):[]}
+ function refreshOpenChest(key){if(typeof game!=='undefined'&&game.ui?.context==='chest'&&game.ui.storageKey===key){game.ui.storage=game.world.chests[key];game.ui.inventory()}}
+ function applyContainerState(message){if(!Array.isArray(message.slots)||message.slots.length!==27||!Number.isSafeInteger(message.revision))return;containerRevisions.set(message.key,message.revision);if(typeof game!=='undefined'&&game.world){game.world.chests[message.key]=copySlots(message.slots);refreshOpenChest(message.key)}}
+ function rejectContainerEdit(message){containerOpening.delete(message.key);let pendingEntry;for(const [id,pending] of pendingContainerEdits)if(pending.key===message.key){pendingEntry=[id,pending];break}if(pendingEntry){pendingContainerEdits.delete(pendingEntry[0]);if(typeof game!=='undefined'&&game.player){game.player.inventory.slots=copySlots(pendingEntry[1].before.inventory);game.player.inventory.armor=copySlots(pendingEntry[1].before.armor);game.ui.cursor=pendingEntry[1].before.cursor?{...pendingEntry[1].before.cursor}:null}}if(Array.isArray(message.slots)&&Number.isSafeInteger(message.revision))applyContainerState(message);else if(pendingEntry&&typeof game!=='undefined'&&game.world)game.world.chests[message.key]=copySlots(pendingEntry[1].before.chest);if(typeof game!=='undefined'){game.ui?.hud();refreshOpenChest(message.key)}say(message.message||'Изменение сундука отклонено')}
  function drawPlayerList(){playerList.replaceChildren();const heading=document.createElement('h3');heading.textContent=`Игроки · ${peerStates.size+(self?1:0)}`;playerList.appendChild(heading);const rows=[{id:self,name:document.getElementById('vcName').value||'Игрок',local:true},...peerStates.values()].filter(player=>player.id);for(const player of rows){const row=document.createElement('div');row.className='vcPlayerRow';const name=document.createElement('span');name.textContent=(player.name||'Игрок')+(player.local?' (вы)':'');row.appendChild(name);playerList.appendChild(row)}}
  function sendChat(){const text=chatInput.value.trim();if(!text||!socket||socket.readyState!==1)return;say('');socket.send(JSON.stringify({type:'chat',text}));chatInput.value=''}
  document.getElementById('vcChatSend').onclick=sendChat;
@@ -15547,9 +15557,11 @@ console.info(
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',playerId,name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}
      if(m.type==='error'){manualDisconnect=/Такого мира нет/.test(m.message||'');clearTimeout(reconnectTimer);say(m.message);socket.close();return}
-     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();queuedBlockUpdates.clear();pingNonce='';worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;for(const update of queuedBlockUpdates.values())network.applyRemote(update);queuedBlockUpdates.clear();peerStates.forEach(update)}else say('Сервер не передал данные мира')}
+     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();queuedBlockUpdates.clear();containerOpening.clear();pendingContainerEdits.clear();containerRevisions.clear();pingNonce='';worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{},containers=m.world.containers||{};containerRevisions.clear();for(const [key,state] of Object.entries(containers))if(state&&Array.isArray(state.slots)&&Number.isSafeInteger(state.revision))containerRevisions.set(key,state.revision);const worldData={...m.world,chests:{...(m.world.chests||{}),...Object.fromEntries(Object.entries(containers).map(([key,state])=>[key,state.slots]))}};await game.load({...worldData,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;for(const update of queuedBlockUpdates.values())network.applyRemote(update);queuedBlockUpdates.clear();peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='net:pong'&&m.nonce===pingNonce){const sample=performance.now()-pingSentAt;if(Number.isFinite(sample)){pingJitter=pingMs===null?0:pingJitter*.75+Math.abs(sample-pingMs)*.25;pingMs=sample}pingNonce=''}
+     if(m.type==='container:state'||m.type==='container:update'){applyContainerState(m);containerOpening.delete(m.key);if(m.actionId)pendingContainerEdits.delete(m.actionId)}
+     if(m.type==='container:error')rejectContainerEdit(m);
      if(m.type==='chat')addChat(m.name||'Игрок',m.text||'');
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
@@ -15578,6 +15590,8 @@ console.info(
    get connected(){return !!socket&&socket.readyState===1},
    get pingMs(){return pingMs},
    get pingJitter(){return pingJitter},
+   openContainer(key,slots){if(socket?.readyState!==1)return;containerOpening.add(key);socket.send(JSON.stringify({type:'container:open',key,slots:copySlots(slots)}))},
+   updateContainer(key,slots,before){if(socket?.readyState!==1)return;const revision=containerRevisions.get(key);if(!Number.isSafeInteger(revision))return;const actionId=window.crypto?.randomUUID?window.crypto.randomUUID():`container-${Date.now()}-${++actionCounter}-${Math.random().toString(36).slice(2,10)}`;pendingContainerEdits.set(actionId,{key,before});socket.send(JSON.stringify({type:'container:update',key,revision,slots:copySlots(slots),actionId}))},
    sendBlock(block){
      if(socket?.readyState!==1)return;
      const actionId=window.crypto?.randomUUID?window.crypto.randomUUID():`block-${Date.now()}-${++actionCounter}`;

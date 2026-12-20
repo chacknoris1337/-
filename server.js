@@ -33,7 +33,7 @@ function json(res, code, data) {
 }
 function makeRoom({ id, name, seed, generatorVersion=3, revision=0, createdAt=Date.now(), changes={}, changesLoaded=true }) {
   const world = { version:1, id, name, seed:String(seed), generatorVersion, revision, mode:'survival', difficulty:'normal', type:'normal', time:.34, elapsed:0, changes };
-  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editPromise:Promise.resolve(), revision, editKeys:new Set(), playerStates:new Map(), pendingPlayers:new Set(), world };
+  return { id, name, createdAt, changes, changesLoaded, changesPromise:null, editPromise:Promise.resolve(), revision, editKeys:new Set(), playerStates:new Map(), containers:new Map(), pendingPlayers:new Set(), world };
 }
 
 async function initPersistence() {
@@ -81,6 +81,14 @@ async function initPersistence() {
       updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
       PRIMARY KEY (room_id, player_id)
     );
+    CREATE TABLE IF NOT EXISTS voxelcraft_containers (
+      room_id VARCHAR(24) NOT NULL REFERENCES voxelcraft_rooms(id) ON DELETE CASCADE,
+      container_key VARCHAR(48) NOT NULL,
+      revision BIGINT NOT NULL DEFAULT 0,
+      slots JSONB NOT NULL,
+      updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+      PRIMARY KEY (room_id, container_key)
+    );
   `);
   await pool.query(`UPDATE voxelcraft_rooms AS room SET world_revision=stats.edit_count FROM (SELECT room_id,COUNT(*)::bigint AS edit_count FROM voxelcraft_block_changes GROUP BY room_id) AS stats WHERE room.id=stats.room_id AND room.world_revision=0`);
   const result = await pool.query('SELECT id, name, seed, created_at, mode, difficulty, world_type, world_time, world_elapsed, generator_version, world_revision FROM voxelcraft_rooms ORDER BY created_at');
@@ -93,6 +101,8 @@ async function initPersistence() {
     room.world.elapsed = Number(row.world_elapsed);
     rooms.set(room.id, room);
   }
+  const containerRows=await pool.query('SELECT room_id,container_key,revision,slots FROM voxelcraft_containers');
+  for(const row of containerRows.rows){const room=rooms.get(row.room_id);if(room)room.containers.set(row.container_key,{revision:Number(row.revision)||0,slots:row.slots})}
   const edits = await pool.query('SELECT COUNT(*)::bigint AS count FROM voxelcraft_block_changes');
   totalStoredEdits = Number(edits.rows[0].count);
   console.log(`PostgreSQL persistence enabled; restored ${rooms.size} rooms and ${totalStoredEdits} edits.`);
@@ -314,6 +324,56 @@ function queueBlockUpdate(ws,msg){
   return task;
 }
 
+function validContainerKey(key){
+  if(typeof key!=='string'||key.length>48)return null;
+  const match=/^(-?\d+),(-?\d+),(-?\d+)$/.exec(key);
+  if(!match)return null;
+  const [x,y,z]=match.slice(1).map(Number);
+  if(![x,y,z].every(Number.isSafeInteger)||Math.abs(x)>100000||y<1||y>=128||Math.abs(z)>100000)return null;
+  return {x,y,z};
+}
+function validContainerSlots(slots){
+  if(!Array.isArray(slots)||slots.length!==27)return false;
+  const valid=slots.every(stack=>stack===null||(stack&&Number.isInteger(stack.id)&&stack.id>0&&stack.id<=MAX_BLOCK_ID&&Number.isInteger(stack.n)&&stack.n>0&&stack.n<=64&&(stack.dur===undefined||Number.isFinite(stack.dur)&&stack.dur>=0&&stack.dur<=100000)));
+  return valid&&JSON.stringify(slots).length<=4096;
+}
+function queueRoomState(room,task){const pending=room.editPromise.then(task);room.editPromise=pending.catch(()=>{});return pending;}
+async function loadPersistentContainer(room,key){
+  if(!pool)return room.containers.get(key)||null;
+  const result=await pool.query('SELECT revision,slots FROM voxelcraft_containers WHERE room_id=$1 AND container_key=$2',[room.id,key]);
+  if(!result.rows[0])return null;
+  const state={revision:Number(result.rows[0].revision)||0,slots:result.rows[0].slots};room.containers.set(key,state);return state;
+}
+async function openContainer(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),pos=validContainerKey(msg.key);
+  if(!pos||Math.hypot(pos.x+.5-peer.x,pos.y+.5-peer.y,pos.z+.5-peer.z)>8)return send(ws,{type:'container:error',key:msg.key,message:'Контейнер вне досягаемости'});
+  let state=room.containers.get(msg.key)||await loadPersistentContainer(room,msg.key);
+  if(!state){
+    if(!validContainerSlots(msg.slots))return send(ws,{type:'container:error',key:msg.key,message:'Некорректное содержимое контейнера'});
+    state={revision:0,slots:msg.slots.map(stack=>stack?{...stack}:null)};
+    if(pool){
+      await pool.query('INSERT INTO voxelcraft_containers(room_id,container_key,revision,slots) VALUES($1,$2,0,$3::jsonb) ON CONFLICT(room_id,container_key) DO NOTHING',[room.id,msg.key,JSON.stringify(state.slots)]);
+      state=await loadPersistentContainer(room,msg.key)||state;
+    }
+    room.containers.set(msg.key,state);
+  }
+  send(ws,{type:'container:state',key:msg.key,revision:state.revision,slots:state.slots});
+}
+async function updateContainer(ws,msg){
+  const peer=clients.get(ws),room=rooms.get(peer.room),pos=validContainerKey(msg.key),current=room.containers.get(msg.key);
+  if(!pos||Math.hypot(pos.x+.5-peer.x,pos.y+.5-peer.y,pos.z+.5-peer.z)>8)return send(ws,{type:'container:error',key:msg.key,message:'Контейнер вне досягаемости'});
+  if(!current||!Number.isSafeInteger(msg.revision)||!validContainerSlots(msg.slots))return send(ws,{type:'container:error',key:msg.key,message:'Некорректное изменение контейнера'});
+  if(current.revision!==msg.revision)return send(ws,{type:'container:error',key:msg.key,revision:current.revision,slots:current.slots,message:'Содержимое контейнера уже изменилось'});
+  if(JSON.stringify(current.slots)===JSON.stringify(msg.slots))return send(ws,{type:'container:state',key:msg.key,revision:current.revision,slots:current.slots,actionId:msg.actionId});
+  const next={revision:current.revision+1,slots:msg.slots.map(stack=>stack?{...stack}:null)};
+  if(pool){
+    const result=await pool.query('UPDATE voxelcraft_containers SET revision=$3,slots=$4::jsonb,updated_at=NOW() WHERE room_id=$1 AND container_key=$2 AND revision=$5',[room.id,msg.key,next.revision,JSON.stringify(next.slots),current.revision]);
+    if(!result.rowCount){const latest=await loadPersistentContainer(room,msg.key);return send(ws,{type:'container:error',key:msg.key,revision:latest?.revision??current.revision,slots:latest?.slots??current.slots,message:'Контейнер изменён другим сервером'})}
+  }
+  room.containers.set(msg.key,next);
+  const packet={type:'container:update',key:msg.key,revision:next.revision,slots:next.slots,actionId:msg.actionId,player:peer.id};
+  for(const [recipient] of roomPeers(peer.room))send(recipient,packet);
+}
 async function onMessage(ws, raw) {
   let msg;
   try { msg = JSON.parse(raw); } catch { return; }
@@ -348,9 +408,13 @@ async function onMessage(ws, raw) {
     const savedPos=playerState?.player?.pos;
     const peer = { id:Math.random().toString(36).slice(2,10), playerId, room:roomId, name:String(msg.name || 'Игрок').slice(0,20), x:savedPos?.[0]||0, y:savedPos?.[1]||0, z:savedPos?.[2]||0, yaw:playerState?.player?.yaw||0, actionResults:new Map() };
     clients.set(ws, peer);
-    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes }, players:roomPeers(roomId,ws).map(([,p]) => p) });
+    send(ws, { type:'welcome', id:peer.id, playerId:peer.playerId, playerState, room:room.name, world:{ ...room.world, changes:room.changes, containers:Object.fromEntries([...room.containers].map(([key,state])=>[key,{revision:state.revision,slots:state.slots}])) }, players:roomPeers(roomId,ws).map(([,p]) => p) });
     for (const [other] of roomPeers(roomId,ws)) send(other, { type:'joined', player:peer });
     return;
+  }
+  if((msg.type==='container:open'||msg.type==='container:update')&&clients.has(ws)){
+    const room=rooms.get(clients.get(ws).room);
+    return queueRoomState(room,()=>clients.has(ws)?(msg.type==='container:open'?openContainer(ws,msg):updateContainer(ws,msg)):undefined);
   }
   if(msg.type==='net:ping'&&clients.has(ws)){
     if(typeof msg.nonce!=='string'||msg.nonce.length>64)return;
