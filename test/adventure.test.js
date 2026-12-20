@@ -19,6 +19,7 @@ function loadAdventure() {
   ChunkManager.prototype.ensure = function () {};
   class World {}
   World.prototype.set = function () { return true; };
+  World.prototype.get = function () { return 0; };
   class Player {}
   Player.prototype.interact = function () {};
 

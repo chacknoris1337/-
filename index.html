@@ -14650,6 +14650,7 @@ function markForRebuild(manager,cx,cz){
 }
 
 World.prototype.set=function(x,y,z,id,notify=true,...args){
+    const previousId=this.get(x,y,z);
     const changed=originalWorldSet.call(this,x,y,z,id,notify,...args);
     const network=window.VoxelCraftNetwork;
     if(
@@ -14659,7 +14660,7 @@ World.prototype.set=function(x,y,z,id,notify=true,...args){
         network?.connected&&
         !network.applyingRemote
     ){
-        network.sendBlock({x,y,z,id});
+        network.sendBlock({x,y,z,id,previousId});
     }
     return changed;
 };
@@ -15484,7 +15485,7 @@ console.info(
 <script>
 (()=>{
  const panel=document.getElementById('vcForm'), status=document.getElementById('vcStatus');
- let socket=null, self='', peers=new Map(), peerStates=new Map(), worldReady=false, lastSent=0, lastPlayerSave=0, lastFrame=performance.now();
+ let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastFrame=performance.now();
  function loadPlayerId(){
    try{
      let id=localStorage.getItem('VoxelCraftPlayerId');
@@ -15517,25 +15518,27 @@ console.info(
  function update(p){peerStates.set(p.id,p);if(!worldReady)return;let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.userData.targetPosition.set(p.x,p.y+.85,p.z);m.userData.targetYaw=p.yaw||0}}
  function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id);peerStates.delete(id)}
  document.getElementById('vcConnect').onclick=()=>{
+   manualDisconnect=false;
    if(socket&&socket.readyState<2)return;
    const proto=location.protocol==='https:'?'wss:':'ws:';
    socket=new WebSocket(`${proto}//${location.host}/ws`);
    say('Подключение…');
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',playerId,name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}
-     if(m.type==='error'){say(m.message);socket.close();return}
-     if(m.type==='welcome'){worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
+     if(m.type==='error'){manualDisconnect=true;clearTimeout(reconnectTimer);say(m.message);socket.close();return}
+     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='chat')addChat(m.name||'Игрок',m.text||'');
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
-     if(m.type==='block:error'||m.type==='position:error'||m.type==='player:error')say(m.message);
+     if(m.type==='block:error'){window.VoxelCraftNetwork?.rejectBlock(m);say(m.message)}
+     if(m.type==='position:error'||m.type==='player:error')say(m.message);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
-   socket.onclose=()=>{worldReady=false;say('Отключено');document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear()};
+   socket.onclose=()=>{worldReady=false;document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear();if(!manualDisconnect&&document.getElementById('vcRoom').value.trim()){const delay=Math.min(30000,1000*2**Math.min(reconnectAttempts,5));reconnectAttempts++;say(`Соединение потеряно · повтор через ${Math.ceil(delay/1000)} с`);clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>document.getElementById('vcConnect').click(),delay)}else say('Отключено')};
    socket.onerror=()=>say('Ошибка соединения — проверьте адрес Render');
  };
- document.getElementById('vcDisconnect').onclick=()=>socket?.close();
+ document.getElementById('vcDisconnect').onclick=()=>{manualDisconnect=true;clearTimeout(reconnectTimer);reconnectAttempts=0;socket?.close()};
  function savePlayer(){
    if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
    socket.send(JSON.stringify({type:'player:save',playerId,state:{player:game.player.save(),time:game.time,elapsed:game.elapsed,achievements:window.VoxelCraftAdventure?.achievementState||{}}}));
@@ -15550,9 +15553,23 @@ console.info(
  const network={
    applyingRemote:false,
    get connected(){return !!socket&&socket.readyState===1},
-   sendBlock(block){if(socket?.readyState===1)socket.send(JSON.stringify({type:'block:update',...block}))},
+   sendBlock(block){
+     if(socket?.readyState!==1)return;
+     const actionId=window.crypto?.randomUUID?window.crypto.randomUUID():`block-${Date.now()}-${++actionCounter}`;
+     pendingBlockActions.set(actionId,block);
+     while(pendingBlockActions.size>128)pendingBlockActions.delete(pendingBlockActions.keys().next().value);
+     socket.send(JSON.stringify({type:'block:update',...block,actionId}));
+   },
+   rejectBlock(message){
+     const pending=pendingBlockActions.get(message.actionId);
+     if(!pending)return;
+     pendingBlockActions.delete(message.actionId);
+     const id=Number.isInteger(message.currentId)?message.currentId:pending.previousId;
+     this.applyRemote({x:pending.x,y:pending.y,z:pending.z,id});
+   },
    applyRemote(message){
      if(typeof game==='undefined'||!game.world)return;
+     if(message.actionId)pendingBlockActions.delete(message.actionId);
      const {x,y,z,id}=message;
      if(!Number.isInteger(x)||!Number.isInteger(y)||!Number.isInteger(z)||!Number.isInteger(id)||y<1||y>=128)return;
      const world=game.world,cx=Math.floor(x/16),cz=Math.floor(z/16),chunkKey=cx+','+cz;

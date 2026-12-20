@@ -34,6 +34,19 @@ function openSocket(port) {
   });
 }
 
+function waitMessages(socket,type,count,timeout=2000){
+  return new Promise((resolve,reject)=>{
+    const found=[];
+    const timer=setTimeout(()=>finish(new Error(`timed out waiting for ${count} ${type} messages`)),timeout);
+    const onMessage=raw=>{
+      let data;try{data=JSON.parse(raw)}catch{return}
+      if(data.type===type){found.push(data);if(found.length===count)finish(null,found)}
+    };
+    function finish(error,data){clearTimeout(timer);socket.off('message',onMessage);if(error)reject(error);else resolve(data)}
+    socket.on('message',onMessage);
+  });
+}
+
 function waitMessage(socket, type, timeout = 2000) {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => finish(new Error(`timed out waiting for ${type}`)), timeout);
@@ -103,9 +116,42 @@ test('server replicates block changes and includes them in the next join snapsho
   a.send(JSON.stringify({type:'position',x:1000,y:20,z:10,yaw:0}));
   assert.match((await speedError).message,/быстрое перемещение/);
   const blockB = waitMessage(b, 'block:update');
-  a.send(JSON.stringify({ type: 'block:update', x: 10, y: 20, z: 10, id: 3 }));
-  const update = await blockB;
+  const blockAckA=waitMessage(a,'block:update');
+  const blockAction={type:'block:update',actionId:'block-action-0001',x:10,y:20,z:10,id:3};
+  a.send(JSON.stringify(blockAction));
+  const [update,ackA]=await Promise.all([blockB,blockAckA]);
   assert.deepEqual([update.x, update.y, update.z, update.id], [10, 20, 10, 3]);
+  assert.equal(ackA.revision,1);
+  const replayed=waitMessage(a,'block:update');
+  a.send(JSON.stringify(blockAction));
+  const replayAck=await replayed;
+  assert.equal(replayAck.replay,true);
+  assert.equal(replayAck.revision,ackA.revision);
+
+  const movedA=waitMessage(a,'position');
+  b.send(JSON.stringify({type:'position',x:11,y:20,z:10,yaw:0}));
+  await movedA;
+  await new Promise(resolve=>setTimeout(resolve,25));
+  const updateA=waitMessage(a,'block:update'),updateB=waitMessage(b,'block:update'),raceError=waitMessage(b,'block:error');
+  a.send(JSON.stringify({type:'block:update',actionId:'block-race-a0001',x:11,y:20,z:10,id:4,previousId:3}));
+  b.send(JSON.stringify({type:'block:update',actionId:'block-race-b0001',x:11,y:20,z:10,id:5,previousId:3}));
+  const [raceAck,raceReplica,raceRejected]=await Promise.all([updateA,updateB,raceError]);
+  assert.equal(raceAck.revision,2);
+  assert.equal(raceReplica.revision,2);
+  assert.equal(raceRejected.currentId,4);
+  assert.equal(raceRejected.revision,2);
+  const late=await openSocket(port);sockets.push(late);
+  const lateWelcome=waitMessage(late,'welcome');
+  late.send(JSON.stringify({type:'join',name:'late',playerId:'stable-profile-0004',room:room.id}));
+  const lateSnapshot=await lateWelcome;
+  const racedIndex=11+10*16+20*256;
+  assert.equal(lateSnapshot.world.changes['0,0'][racedIndex],4);
+  assert.equal(lateSnapshot.world.revision,2);
+  const reusedIdError=waitMessage(a,'block:error');
+  a.send(JSON.stringify({type:'block:update',actionId:'block-race-a0001',x:11,y:20,z:10,id:6,previousId:4}));
+  const rejectedReuse=await reusedIdError;
+  assert.equal(rejectedReuse.currentId,4);
+  assert.equal(rejectedReuse.revision,2);
 
   await new Promise(resolve => setTimeout(resolve, 25));
   const errorA = waitMessage(a, 'block:error');
@@ -155,5 +201,6 @@ test('server replicates block changes and includes them in the next join snapsho
   reconnect.send(JSON.stringify({type:'join',name:'A again',playerId:'stable-profile-0001',room:room.id}));
   const rejoined=await restored;
   assert.deepEqual(rejoined.playerState,playerState);
+  assert.equal(rejoined.world.revision,2);
   b.close(); c.close(); reconnect.close();
 });
