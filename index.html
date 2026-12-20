@@ -3686,39 +3686,24 @@ class Crafting{
   );
  }
 
- craft(recipe){
-
-  if(!this.can(recipe))return;
+ craft(recipe,count=1){
 
   const inv=game.player.inventory;
-
-  const backup=JSON.parse(
-   JSON.stringify(inv.slots)
-  );
-
-  for(const [id,n] of
-   Object.entries(recipe.need)){
-
-   inv.remove(+id,n);
+  let crafted=0;
+  const limit=Math.max(1,Math.min(99,Math.floor(count)||1));
+  while(crafted<limit&&this.can(recipe)){
+   const backup=JSON.parse(JSON.stringify(inv.slots));
+   for(const [id,n] of Object.entries(recipe.need))inv.remove(+id,n);
+   if(inv.add(recipe.out,recipe.n)){
+    inv.slots=backup;
+    break;
+   }
+   crafted++;
   }
-
-  const left=inv.add(
-   recipe.out,
-   recipe.n
-  );
-
-  if(left){
-
-   inv.slots=backup;
-
-   game.ui.toast("Инвентарь заполнен");
-
-  }else{
-
-   game.audio.play("place");
-  }
-
+  if(!crafted)game.ui.toast("Недостаточно ресурсов или места");
+  else game.audio.play("place");
   game.ui.inventory();
+  return crafted;
  }
 
  update(dt){
@@ -8919,6 +8904,11 @@ class UIManager{
     };
 
     $("book").appendChild(button);
+    const bulk=document.createElement("button");
+    bulk.textContent="Создать максимум";
+    bulk.disabled=!game.crafting.can(recipe);
+    bulk.onclick=()=>game.crafting.craft(recipe,99);
+    $("book").appendChild(bulk);
    }
   }
 
@@ -15112,7 +15102,7 @@ console.info(
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
-     if(m.type==='block:error')say(m.message);
+     if(m.type==='block:error'||m.type==='position:error'||m.type==='player:error')say(m.message);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
    socket.onclose=()=>{say('Отключено');document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove)};

@@ -247,22 +247,30 @@ async function onMessage(ws, raw) {
   }
   if (msg.type === 'position' && clients.has(ws)) {
     const peer = clients.get(ws);
-    for (const k of ['x','y','z','yaw']) if (Number.isFinite(msg[k])) peer[k] = Math.max(-100000,Math.min(100000,msg[k]));
+    if (![msg.x,msg.y,msg.z,msg.yaw].every(Number.isFinite)) return;
+    const next={x:Math.max(-100000,Math.min(100000,msg.x)),y:Math.max(1,Math.min(127,msg.y)),z:Math.max(-100000,Math.min(100000,msg.z)),yaw:Math.max(-1000,Math.min(1000,msg.yaw))};
+    const now=Date.now();
+    if(peer.positionAt){
+      const dt=Math.min(1,Math.max(.05,(now-peer.positionAt)/1000));
+      const distance=Math.hypot(next.x-peer.x,next.y-peer.y,next.z-peer.z);
+      if(distance>10*dt+1)return send(ws,{type:'position:error',message:'Слишком быстрое перемещение'});
+    }else if(Math.hypot(next.x,next.z)>170){
+      return send(ws,{type:'position:error',message:'Стартовая позиция вне области мира'});
+    }
+    Object.assign(peer,next);
+    peer.positionAt=now;
     for (const [other] of roomPeers(peer.room,ws)) send(other, { type:'position', player:peer });
     return;
   }
   if(msg.type==='player:save'&&clients.has(ws)){
     const peer=clients.get(ws),room=rooms.get(peer.room);
-    if(msg.playerId!==peer.playerId||!validPlayerState(msg.state))
+    if(msg.playerId!==peer.playerId||!validPlayerState(msg.state)||Math.hypot(msg.state.player.pos[0]-peer.x,msg.state.player.pos[1]-peer.y,msg.state.player.pos[2]-peer.z)>4)
       return send(ws,{type:'player:error',message:'Некорректные данные сохранения'});
     const now=Date.now();
     if(now-(peer.lastSaveAt||0)<1000)return;
     peer.lastSaveAt=now;
     try{
       await persistPlayerState(room,peer.playerId,msg.state,msg.state.time,msg.state.elapsed);
-      const p=msg.state.player;
-      [peer.x,peer.y,peer.z]=p.pos;
-      peer.yaw=Number.isFinite(p.yaw)?p.yaw:peer.yaw;
       send(ws,{type:'player:saved'});
     }catch(error){
       console.error('Could not persist player save:',error.message);
