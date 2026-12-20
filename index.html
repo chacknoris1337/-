@@ -15519,13 +15519,25 @@ console.info(
  document.getElementById('vcCreate').onclick=async()=>{const name=document.getElementById('vcServerName').value.trim();if(!name){say('Введите название мира');return}try{const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось создать');document.getElementById('vcRoom').value=data.room.id;say('Сервер создан · код для друзей: '+data.room.id+' · загрузка мира…');await refreshRooms();document.getElementById('vcConnect').click()}catch(e){say(e.message)}};
  function makeAvatar(p){
    if(typeof game==="undefined"||!game.scene)return;
-   let body=new THREE.Mesh(new THREE.BoxGeometry(.65,1.7,.4),new THREE.MeshLambertMaterial({color:0x54c9c3}));
-   body.position.set(p.x,p.y+.85,p.z); body.userData.playerName=p.name;
+   const body=new THREE.Mesh(new THREE.BoxGeometry(.65,1.7,.4),new THREE.MeshLambertMaterial({color:0x54c9c3}));
+   body.position.set(p.x,p.y+.85,p.z);body.userData.playerName=p.name;
    body.userData.targetPosition=new THREE.Vector3(p.x,p.y+.85,p.z);body.userData.targetYaw=p.yaw||0;
-   game.scene.add(body); peers.set(p.id,body);
+   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=128;
+   const context=canvas.getContext('2d');
+   if(context){
+     context.fillStyle='rgba(12,18,16,.78)';context.fillRect(8,8,496,112);
+     context.font='bold 48px sans-serif';context.textAlign='center';context.textBaseline='middle';
+     context.lineWidth=5;context.strokeStyle='#17201b';context.strokeText(String(p.name||'Игрок').slice(0,20),256,64,460);
+     context.fillStyle='#fff';context.fillText(String(p.name||'Игрок').slice(0,20),256,64,460);
+     const texture=new THREE.CanvasTexture(canvas);texture.minFilter=THREE.LinearFilter;
+     const label=new THREE.Sprite(new THREE.SpriteMaterial({map:texture,transparent:true}));
+     label.position.set(0,1.22,0);label.scale.set(2.6,.65,1);body.add(label);
+     body.userData.nameplate=label;
+   }
+   game.scene.add(body);peers.set(p.id,body);
  }
  function update(p){peerStates.set(p.id,p);if(!playerList.hidden)drawPlayerList();if(!worldReady)return;let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.userData.targetPosition.set(p.x,p.y+.85,p.z);m.userData.targetYaw=p.yaw||0}}
- function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id);peerStates.delete(id);if(!playerList.hidden)drawPlayerList()}
+ function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.traverse(object=>{object.geometry?.dispose?.();if(Array.isArray(object.material))object.material.forEach(material=>{material.map?.dispose?.();material.dispose?.()});else if(object.material){object.material.map?.dispose?.();object.material.dispose?.()}})}peers.delete(id);peerStates.delete(id);if(!playerList.hidden)drawPlayerList()}
  document.getElementById('vcConnect').onclick=()=>{
    manualDisconnect=false;
    if(socket&&socket.readyState<2)return;
