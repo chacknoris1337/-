@@ -10790,6 +10790,8 @@ class SaveMigrationManager{
 
             quests:{},
 
+            reputation:0,
+
             statistics:{},
 
             achievements:{},
@@ -10846,6 +10848,8 @@ class SaveMigrationManager{
         if(!state.achievements||typeof state.achievements!=="object"||Array.isArray(state.achievements))state.achievements={};
         if(!state.cryptCleared||typeof state.cryptCleared!=="object"||Array.isArray(state.cryptCleared))state.cryptCleared={};
         if(!state.quests||typeof state.quests!=="object"||Array.isArray(state.quests))state.quests={};
+        if(!Number.isFinite(state.reputation))state.reputation=0;
+        state.reputation=clampValue(state.reputation,0,100);
 
         if(isLegacy && data.changes){
 
@@ -14386,6 +14390,11 @@ class VillageNPCManager{
         return false;
     }
 
+    tradeCost(offer){
+        const rank=Math.floor(clampValue(this.state.reputation||0,0,100)/10);
+        return Math.max(1,offer.costN-Math.floor(offer.costN*rank*.05));
+    }
+
     questFor(record){
         const tasks={
             "Фермер":[64,4,58,3,"Принесите зерно для общинной пекарни"],
@@ -14415,6 +14424,7 @@ class VillageNPCManager{
             return false;
         }
         this.state.quests[record.id]={completed:true,completedAt:Date.now()};
+        this.state.reputation=clampValue((this.state.reputation||0)+2,0,100);
         record.level=Math.min(5,(record.level||1)+1);
         return true;
     }
@@ -14427,15 +14437,16 @@ class VillageNPCManager{
         const record=npc.record;
         const offers=this.offersFor(record);
         game.ui.release("trade");
-        game.ui.show(`<h2>Торговля · ${escapeText(record.name)}</h2><p class="small">${escapeText(record.profession)} · уровень ${record.level} · обмен предметами</p><div id="vcTradeRows"></div><hr><h3>Поручение жителя</h3><div id="vcVillagerQuest"></div><button id="vcTradeClose">Закрыть</button>`);
+        game.ui.show(`<h2>Торговля · ${escapeText(record.name)}</h2><p class="small">${escapeText(record.profession)} · уровень ${record.level} · репутация ${this.state.reputation||0} · скидка ${Math.floor((this.state.reputation||0)/10)*5}%</p><div id="vcTradeRows"></div><hr><h3>Поручение жителя</h3><div id="vcVillagerQuest"></div><button id="vcTradeClose">Закрыть</button>`);
         const rows=$("vcTradeRows");
         offers.forEach((offer,i)=>{
             const input=game.reg.get(offer.cost),output=game.reg.get(offer.reward);
             const stock=record.stock[i]??0;
-            const disabled=game.player.inventory.count(offer.cost)<offer.costN||!this.canFit(game.player.inventory,offer.reward,offer.rewardN)||stock<=0;
+            const costN=this.tradeCost(offer);
+            const disabled=game.player.inventory.count(offer.cost)<costN||!this.canFit(game.player.inventory,offer.reward,offer.rewardN)||stock<=0;
             const button=document.createElement("button");
             button.id="vcTrade"+i;button.disabled=disabled;button.style.display="block";button.style.width="100%";
-            button.textContent=`${offer.label} — ${offer.costN} ${input?.name||"предмет"} → ${offer.rewardN} ${output?.name||"предмет"} · запас ${stock}`;
+            button.textContent=`${offer.label} — ${costN} ${input?.name||"предмет"} → ${offer.rewardN} ${output?.name||"предмет"} · запас ${stock}`;
             rows.appendChild(button);
             game.ui.bind(button.id,()=>this.trade(npc,i));
         });
@@ -14458,16 +14469,18 @@ class VillageNPCManager{
         const record=npc.record,offer=this.offersFor(record)[index];
         if(!offer||record.stock[index]<=0){game.ui.toast("Товара нет в наличии.");return}
         const inventory=game.player.inventory;
-        if(inventory.count(offer.cost)<offer.costN){game.ui.toast("Не хватает предметов для обмена.");return}
+        const costN=this.tradeCost(offer);
+        if(inventory.count(offer.cost)<costN){game.ui.toast("Не хватает предметов для обмена.");return}
         if(!this.canFit(inventory,offer.reward,offer.rewardN)){game.ui.toast("Освободите место в инвентаре.");return}
-        if(!inventory.remove(offer.cost,offer.costN))return;
+        if(!inventory.remove(offer.cost,costN))return;
         const overflow=inventory.add(offer.reward,offer.rewardN);
         if(overflow){
-            inventory.add(offer.cost,offer.costN);
+            inventory.add(offer.cost,costN);
             game.ui.toast("Обмен отменён: в инвентаре нет места.");
             return;
         }
         record.stock[index]--;
+        this.state.reputation=clampValue((this.state.reputation||0)+1,0,100);
         record.level=Math.min(5,record.level+(record.stock[index]===0?1:0));
         game.ui.toast("Обмен завершён.");
         this.openTrade(npc);

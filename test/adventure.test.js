@@ -176,6 +176,8 @@ test('NPC identity is deterministic and barter requires payment and stock', () =
   assert.equal(inventoryState[64], 0);
   assert.equal(inventoryState[58], 2);
   assert.equal(npc.record.stock[0], 7);
+  state.reputation = 50;
+  assert.equal(manager.tradeCost({ costN: 4 }), 3, 'higher village reputation lowers barter costs');
 
   const unpaid = { record: { ...villager, profession: 'Фермер', stock: [8, 8] } };
   manager.trade(unpaid, 0);
@@ -191,6 +193,7 @@ test('villager errands consume inputs once and grant rewards only on completion'
   assert.equal(manager.completeQuest(record), true);
   assert.equal(inventoryState[64], 0);
   assert.equal(inventoryState[58], 3);
+  assert.equal(state.reputation, 2);
   assert.equal(manager.completeQuest(record), false, 'a completed task cannot grant rewards twice');
   assert.equal(inventoryState[58], 3);
 });
