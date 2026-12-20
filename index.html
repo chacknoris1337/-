@@ -14051,6 +14051,44 @@ class VillageNPCManager{
         return offers[record.profession]||[];
     }
 
+    findPath(start,destination,limit=512){
+        const world=this.app.world;
+        if(!world)return [];
+        const sx=Math.round(start.x),sz=Math.round(start.z),tx=Math.round(destination[0]),tz=Math.round(destination[2]);
+        const key=(x,z)=>x+","+z;
+        const origin={x:sx,z:sz},queue=[origin],came=new Map([[key(sx,sz),null]]);
+        const bound=28,dirs=[[1,0],[-1,0],[0,1],[0,-1]];
+        let found=false,visited=0;
+        const walkable=(x,z,fromY)=>{
+            if(Math.abs(x-sx)>bound||Math.abs(z-sz)>bound||!world.loaded(x,z))return null;
+            const floorY=world.surface(x,z),feet=floorY+1;
+            if(Math.abs(feet-fromY)>1.25||world.solid(x,feet,z)||world.solid(x,feet+1,z))return null;
+            const block=world.get(x,feet-1,z);
+            if(block===10||block===11)return null;
+            return feet;
+        };
+        while(queue.length&&visited++<limit){
+            const current=queue.shift(),currentKey=key(current.x,current.z);
+            if(current.x===tx&&current.z===tz){found=true;break;}
+            const fromY=world.surface(current.x,current.z)+1;
+            for(const [dx,dz] of dirs){
+                const x=current.x+dx,z=current.z+dz,nextKey=key(x,z);
+                if(came.has(nextKey)||walkable(x,z,fromY)===null)continue;
+                came.set(nextKey,currentKey);queue.push({x,z});
+            }
+        }
+        if(!found)return [];
+        const path=[];let cursor=key(tx,tz);
+        while(cursor!==key(sx,sz)){
+            const [x,z]=cursor.split(",").map(Number);
+            path.push([x+.5,world.surface(x,z)+1,z+.5]);
+            cursor=came.get(cursor);
+        }
+        path.reverse();
+        if(path.length)path[path.length-1]=destination.slice();
+        return path;
+    }
+
     spawn(site,index){
         const record=this.makeData(site,index);
         if(this.live.has(record.id))return;
@@ -14128,17 +14166,17 @@ class VillageNPCManager{
             const mode=working?"work":"home";
             if(npc.mode!==mode){
                 npc.mode=mode;
-                const endpoint=working?record.station:record.home;
-                npc.waypoints=[
-                    [npc.center.x,npc.center.y,npc.center.z],
-                    endpoint
-                ];
+                npc.destination=working?record.station:record.home;
+                npc.waypoints=this.findPath(npc.pos,npc.destination);
                 npc.waypoint=0;
-                const currentEndpoint=npc.pos.distanceTo(V(...endpoint));
-                if(currentEndpoint<1.8)npc.waypoint=1;
+                npc.pathRetry=0;
+            }
+            if(!npc.waypoints.length){
+                npc.pathRetry=(npc.pathRetry||0)+step;
+                if(npc.pathRetry>=2){npc.waypoints=this.findPath(npc.pos,npc.destination||record.home);npc.waypoint=0;npc.pathRetry=0}
             }
             const waypoint=npc.waypoints[npc.waypoint];
-            const destination=waypoint||record.home;
+            const destination=waypoint||npc.pos.toArray();
             npc.target.set(destination[0],destination[1],destination[2]);
             if(npc.pos.distanceTo(npc.target)<1.1&&npc.waypoint<npc.waypoints.length-1){
                 npc.waypoint++;

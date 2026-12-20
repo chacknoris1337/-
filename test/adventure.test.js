@@ -175,6 +175,24 @@ test('NPC identity is deterministic and barter requires payment and stock', () =
   assert.equal(inventoryState[58], 2, 'trade must not mint rewards without input');
 });
 
+test('villager pathfinding routes around a blocked cell without loading more chunks', () => {
+  const { api } = loadAdventure();
+  const world = {
+    loaded: () => true,
+    surface: () => 0,
+    solid: (x, y, z) => (x === 1 && z === 0),
+    get: () => 1
+  };
+  const manager = new api.classes.VillageNPCManager(
+    { world, player: { pos: { x: 0, z: 0 } } },
+    { state: api.classes.SaveMigrationManager.create() }
+  );
+  const path = manager.findPath({ x: 0, y: 1, z: 0 }, [4, 1, 0]);
+  assert.ok(path.length > 4);
+  assert.ok(path.some(point => point[2] !== 0), 'route must detour around the obstacle');
+  assert.ok(!path.some(point => point[0] === 1.5 && point[2] === 0.5), 'route must not cross the blocked tile');
+});
+
 test('multiplayer villagers block unsynchronized client-side trading', () => {
   const { api } = loadAdventure();
   const manager = new api.classes.VillageNPCManager({ data: { multiplayer: true } }, {
