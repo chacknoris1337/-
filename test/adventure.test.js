@@ -102,12 +102,17 @@ test('all structure templates are deterministic and grouped by chunk', () => {
       assert.equal(first.chests.size, 5);
       assert.ok(first.chunks.size > 1);
     }
+    if (type === 'mineshaft') {
+      assert.equal(first.chests.size, 4);
+      assert.ok(first.chunks.size > 1);
+    }
   }
 });
 
 test('flat-plains region placement deterministically finds villages in generator v2', () => {
   const { api } = loadAdventure();
   let found = 0;
+  let mineshafts = 0;
   for (let seed = 0; seed < 300; seed++) {
     const data = { seed: String(seed) };
     const make = () => {
@@ -124,8 +129,14 @@ test('flat-plains region placement deterministically finds villages in generator
       assert.equal(a.width, 49);
       assert.ok(a.bounds.minX < a.x && a.bounds.maxZ > a.z);
     }
+    if (a?.type === 'mineshaft') {
+      mineshafts++;
+      assert.equal(a.surfaceY - a.y, 28);
+      assert.equal(a.generatorVersion, 2);
+    }
   }
   assert.ok(found > 0);
+  assert.ok(mineshafts > 0);
 });
 
 test('NPC identity is deterministic and barter requires payment and stock', () => {
@@ -155,4 +166,16 @@ test('multiplayer villagers block unsynchronized client-side trading', () => {
     state: api.classes.SaveMigrationManager.create(), nearest: () => []
   });
   assert.equal(manager.online(), true);
+});
+
+test('legacy generatorVersion 1 does not acquire new structure types', () => {
+  const { api } = loadAdventure();
+  for (let seed = 0; seed < 100; seed++) {
+    const state = api.classes.SaveMigrationManager.create();
+    state.generatorVersion = 1;
+    const manager = new api.classes.StructureManager({}, state, { seed: `legacy-${seed}` });
+    manager.connect({ generator: { terrain: () => ({ h: 60, top: 1, biome: 'Равнины' }) } });
+    const record = manager.createRecord(0, 0);
+    assert.ok(!record || !['village', 'mineshaft'].includes(record.type));
+  }
 });

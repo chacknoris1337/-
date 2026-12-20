@@ -11127,6 +11127,27 @@ const LOOT_TABLES={
         ]
     ),
 
+    mineshaft:new LootTable(
+        4,8,
+        [
+            E(51,2,10,30),
+            E(52,1,5,20,1),
+            E(54,2,7,20),
+            E(32,2,9,28),
+            E(58,1,4,20),
+            E(60,1,3,18),
+            E(56,1,3,14),
+            E(70,1,1,8,1),
+            E(85,1,1,5,2)
+        ],
+        .16,
+        [
+            E(53,1,2,12,2),
+            E(55,1,1,4,3),
+            E(88,1,1,5,2)
+        ]
+    ),
+
     village:new LootTable(
         4,7,
         [
@@ -11284,7 +11305,8 @@ const STRUCTURE_NAMES={
     desert:"Пустынные руины",
     snow:"Снежное убежище",
     mountain:"Горная застава",
-    village:"Деревня странников"
+    village:"Деревня странников",
+    mineshaft:"Заброшенная шахта"
 };
 
 class StructureTemplate{
@@ -11533,6 +11555,10 @@ class StructureGenerator{
                 this.village(template);
                 break;
 
+            case "mineshaft":
+                this.mineshaft(template);
+                break;
+
             default:
                 throw new Error(
                     "Неизвестный тип структуры: "+
@@ -11541,6 +11567,83 @@ class StructureGenerator{
         }
 
         return template.compile();
+    }
+
+    mineshaft(t){
+
+        const floorY=0;
+        const tunnelY=0;
+
+        // Two intersecting 3x3 galleries with carved headroom.
+        t.clear(-17,-2,17,2,4);
+        t.clear(-2,-14,2,14,4);
+        t.fill(-17,floorY,-2,17,floorY,2,BLOCK.COBBLE);
+        t.fill(-2,floorY,-14,2,floorY,14,BLOCK.COBBLE);
+
+        for(let x=-16;x<=16;x+=4){
+            for(const z of [-2,2]){
+                for(let y=1;y<=3;y++)t.set(x,y,z,BLOCK.OAK);
+            }
+            for(let z=-2;z<=2;z++)t.set(x,4,z,BLOCK.OAK);
+            t.set(x,1,0,BLOCK.TORCH);
+        }
+
+        for(let z=-12;z<=12;z+=4){
+            if(Math.abs(z)<5)continue;
+            for(const x of [-2,2]){
+                for(let y=1;y<=3;y++)t.set(x,y,z,BLOCK.OAK);
+            }
+            for(let x=-2;x<=2;x++)t.set(x,4,z,BLOCK.OAK);
+        }
+
+        // Four compact side chambers with braces and independent loot.
+        for(const [cx,cz] of [[-11,-8],[11,-8],[-11,8],[11,8]]){
+            t.clear(cx-3,cz-3,cx+3,cz+3,5);
+            t.floor(cx-3,cz-3,cx+3,cz+3,BLOCK.COBBLE,BLOCK.STONE);
+            for(let x=cx-3;x<=cx+3;x++){
+                t.set(x,5,cz-3,BLOCK.OAK);
+                t.set(x,5,cz+3,BLOCK.OAK);
+            }
+            for(let z=cz-3;z<=cz+3;z++){
+                t.set(cx-3,5,z,BLOCK.OAK);
+                t.set(cx+3,5,z,BLOCK.OAK);
+            }
+            for(const [x,z] of [[cx-3,cz-3],[cx+3,cz-3],[cx-3,cz+3],[cx+3,cz+3]]){
+                for(let y=1;y<=4;y++)t.set(x,y,z,BLOCK.OAK);
+            }
+            t.chest(cx,1,cz,"mineshaft");
+            t.set(cx+1,1,cz,BLOCK.TORCH);
+
+            const startX=cx>0?2:-2;
+            const endX=cx>0?cx-3:cx+3;
+            for(let x=Math.min(startX,endX);x<=Math.max(startX,endX);x++){
+                for(let z=cz-1;z<=cz+1;z++){
+                    t.set(x,0,z,BLOCK.COBBLE);
+                    for(let y=1;y<=3;y++)t.set(x,y,z,BLOCK.AIR);
+                }
+            }
+        }
+
+        // Open a square shaft, then lay a walkable one-block descent.
+        t.clear(-4,-4,4,4,28);
+        const stair=[];
+        for(let z=-4;z<=3;z++)stair.push([3,z]);
+        for(let x=2;x>=-4;x--)stair.push([x,3]);
+        for(let z=2;z>=-4;z--)stair.push([-4,z]);
+        for(let x=-3;x<=2;x++)stair.push([x,-4]);
+        for(let i=0;i<stair.length;i++){
+            const [x,z]=stair[i];
+            const y=28-i;
+            t.set(x,y,z,BLOCK.STONE_BRICKS);
+            t.set(x,y+1,z,BLOCK.AIR);
+            t.set(x,y+2,z,BLOCK.AIR);
+        }
+        // Final tread opens directly into the main gallery.
+        t.set(2,0,-3,BLOCK.COBBLE);
+        for(let y=25;y<=28;y++){
+            t.set(4,y,-4,BLOCK.OAK);
+        }
+        t.set(4,29,-4,BLOCK.LANTERN);
     }
 
     village(t){
@@ -12760,6 +12863,10 @@ class StructureManager{
             }
         }
 
+        if(biome!=="ocean"&&random()<.12){
+            return "mineshaft";
+        }
+
         switch(biome){
 
             case "desert":
@@ -12996,7 +13103,9 @@ class StructureManager{
 
             const radius=type==="village"
                 ?24
-                :type==="desert"
+                :type==="mineshaft"
+                    ?20
+                    :type==="desert"
                     ?11
                     :type==="circle"
                         ?10
@@ -13021,6 +13130,14 @@ class StructureManager{
             );
 
             if(!surface){
+                continue;
+            }
+
+            const structureY=type==="mineshaft"
+                ?surface.y-28
+                :surface.y;
+
+            if(structureY<2){
                 continue;
             }
 
@@ -13051,7 +13168,8 @@ class StructureManager{
                 rz,
 
                 x,
-                y:surface.y,
+                y:structureY,
+                surfaceY:surface.y,
                 z,
 
                 type,
@@ -13061,7 +13179,7 @@ class StructureManager{
                 radius,
                 width:radius*2+1,
                 depth:radius*2+1,
-                height:type==="village"?12:10,
+                height:type==="mineshaft"?30:type==="village"?12:10,
                 seed:hashText(
                     this.seed+":"+
                     (this.state.currentDimension||"overworld")+":"+
@@ -13071,8 +13189,8 @@ class StructureManager{
                 bounds:{
                     minX:x-radius,
                     maxX:x+radius,
-                    minY:surface.y,
-                    maxY:surface.y+(type==="village"?12:10),
+                    minY:structureY,
+                    maxY:structureY+(type==="mineshaft"?30:type==="village"?12:10),
                     minZ:z-radius,
                     maxZ:z+radius
                 },
@@ -13502,7 +13620,7 @@ class StructureManager{
 
                 const x=position.x-record.x;
 
-                const y=position.y-record.y;
+                const y=position.y-(record.surfaceY??record.y);
 
                 const z=position.z-record.z;
 
