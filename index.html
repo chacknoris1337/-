@@ -13955,8 +13955,8 @@ class VillageNPCManager{
         this.maxActive=12;
         this.multiplayer=Boolean(app.data?.multiplayer);
         this.names=["Агата","Борис","Веста","Глеб","Дарья","Елисей","Ждан","Злата","Ивар","Кира","Лада","Мирон"];
-        this.jobs=["Фермер","Кузнец","Пекарь","Торговец"];
-        this.colors=["#789b4d","#66717b","#ba8b52","#7778a2"];
+        this.jobs=["Фермер","Кузнец","Пекарь","Торговец","Шахтёр","Рыбак","Охотник","Библиотекарь","Алхимик","Строитель","Картограф","Стражник"];
+        this.colors=["#789b4d","#66717b","#ba8b52","#7778a2","#69645b","#4b91a0","#866747","#705d8f","#56827c","#a56f50","#497c9a","#8b4540"];
     }
 
     online(){
@@ -13975,11 +13975,12 @@ class VillageNPCManager{
         const id=site.id+"-villager-"+index;
         if(!this.villagers[id]){
             const rng=makeRandom(hashText(id+":resident"));
-            const homes=[[-13,-8],[8,-13],[-8,13],[13,8]];
+            const homes=[[-13,-8],[8,-13],[-8,13],[13,8],[0,-17],[17,0],[0,17],[-17,0],[-18,8],[18,-8],[-8,-18],[8,18]];
             const home=this.point(site,...homes[index%homes.length]);
-            const station=this.point(site,...[
-                [2,16],[0,-9],[0,0],[7,7]
-            ][index%4]);
+            const stations=[
+                [2,16],[0,-9],[0,0],[7,7],[-16,0],[16,0],[-7,-7],[7,-7],[-7,7],[3,0],[0,3],[-3,0]
+            ];
+            const station=this.point(site,...stations[index%stations.length]);
             this.villagers[id]={
                 id,
                 villageId:site.id,
@@ -14013,6 +14014,38 @@ class VillageNPCManager{
             "Торговец":[
                 {cost:57,costN:4,reward:56,rewardN:1,label:"Ягоды за яблоко"},
                 {cost:54,costN:3,reward:52,rewardN:1,label:"Медь за железный слиток"}
+            ],
+            "Шахтёр":[
+                {cost:51,costN:4,reward:52,rewardN:1,label:"Уголь за железо"},
+                {cost:52,costN:2,reward:85,rewardN:1,label:"Железо за кирку"}
+            ],
+            "Рыбак":[
+                {cost:61,costN:2,reward:62,rewardN:2,label:"Сырая рыба за жареную"},
+                {cost:62,costN:2,reward:56,rewardN:1,label:"Улов за яблоко"}
+            ],
+            "Охотник":[
+                {cost:59,costN:2,reward:60,rewardN:2,label:"Сырое мясо за жареное"},
+                {cost:57,costN:3,reward:59,rewardN:1,label:"Ягоды за мясной паёк"}
+            ],
+            "Библиотекарь":[
+                {cost:104,costN:2,reward:52,rewardN:1,label:"Книжные полки за железо"},
+                {cost:55,costN:1,reward:98,rewardN:1,label:"Кристалл за кристальный меч"}
+            ],
+            "Алхимик":[
+                {cost:34,costN:3,reward:57,rewardN:4,label:"Кактус за ягоды"},
+                {cost:57,costN:5,reward:66,rewardN:1,label:"Ягоды за ведро воды"}
+            ],
+            "Строитель":[
+                {cost:4,costN:12,reward:17,rewardN:16,label:"Камень за доски"},
+                {cost:17,costN:8,reward:44,rewardN:8,label:"Доски за лестницы"}
+            ],
+            "Картограф":[
+                {cost:53,costN:2,reward:56,rewardN:5,label:"Золото за припасы в путь"},
+                {cost:55,costN:1,reward:96,rewardN:1,label:"Кристалл за кирку для экспедиции"}
+            ],
+            "Стражник":[
+                {cost:52,costN:3,reward:88,rewardN:1,label:"Железо за меч"},
+                {cost:52,costN:5,reward:100,rewardN:1,label:"Железо за шлем"}
             ]
         };
         return offers[record.profession]||[];
@@ -14036,8 +14069,10 @@ class VillageNPCManager{
         part(0,1.89,0,.46,.12,.46,dark);
         const arms=[part(-.38,1.04,0,.16,.62,.18,material),part(.38,1.04,0,.16,.62,.18,material)];
         const legs=[part(-.14,.42,0,.18,.45,.2,dark),part(.14,.42,0,.18,.45,.2,dark)];
-        if(record.profession==="Кузнец")part(.44,1.42,-.03,.1,.34,.1,"#aeb8bb");
-        if(record.profession==="Фермер")part(.24,1.55,0,.1,.17,.1,"#668b43");
+        if(record.profession==="Кузнец")part(.44,1.42,-.03,.1,.34,.1,this.app.entities.material("#aeb8bb"));
+        if(record.profession==="Фермер")part(.24,1.55,0,.1,.17,.1,this.app.entities.material("#668b43"));
+        const badges={"Шахтёр":"#55565a","Рыбак":"#4c95a6","Охотник":"#8b5c31","Библиотекарь":"#8062a2","Алхимик":"#62a18a","Строитель":"#b17a50","Картограф":"#68a7bd","Стражник":"#bd4a3f"};
+        if(badges[record.profession])part(.24,1.55,0,.12,.19,.12,this.app.entities.material(badges[record.profession]));
         const pos=record.home.slice();
         group.position.set(pos[0],pos[1],pos[2]);
         this.app.scene.add(group);
@@ -14062,7 +14097,7 @@ class VillageNPCManager{
             .slice(0,3);
         let added=0;
         for(const site of sites){
-            for(let i=0;i<4&&this.live.size<this.maxActive;i++){
+            for(let i=0;i<8&&this.live.size<this.maxActive;i++){
                 this.spawn(site,i);added++;
             }
         }

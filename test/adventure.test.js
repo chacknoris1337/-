@@ -157,6 +157,11 @@ test('NPC identity is deterministic and barter requires payment and stock', () =
   const villager = manager.makeData(site, 0);
   assert.deepEqual(manager.makeData(site, 0), villager);
   assert.ok(manager.offersFor(villager).length > 0);
+  assert.equal(manager.jobs.length, 12);
+  for (let i = 0; i < manager.jobs.length; i++) {
+    const resident = manager.makeData(site, i);
+    assert.ok(manager.offersFor(resident).length > 0, `${resident.profession} must have working barter offers`);
+  }
 
   const npc = { record: { ...villager, profession: 'Фермер', stock: [8, 8] } };
   manager.openTrade = () => {};
