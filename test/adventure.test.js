@@ -124,6 +124,21 @@ test('all structure templates are deterministic and grouped by chunk', () => {
   }
 });
 
+test('new-world villages have distinct deterministic plaza plans', () => {
+  const { api } = loadAdventure();
+  const builder = new api.classes.StructureGenerator({});
+  const plans = [0, 1, 2].map(variant => builder.build({
+    id: `village-plan-${variant}`, type: 'village', variant, rotation: 0,
+    x: 40, y: 60, z: 40, rx: 0, rz: 0, radius: 24,
+    seed: 4422, generatorVersion: 3, biome: 'plains'
+  }));
+  const serialize = plan => JSON.stringify([...plan.chunks.entries()].map(([key, chunk]) => [key, chunk.blocks, chunk.foundations]).sort());
+  assert.notEqual(serialize(plans[0]), serialize(plans[1]));
+  assert.notEqual(serialize(plans[0]), serialize(plans[2]));
+  assert.notEqual(serialize(plans[1]), serialize(plans[2]));
+  assert.equal(plans[2].chests.size, 5);
+});
+
 test('flat-plains region placement deterministically finds villages in generator v2', () => {
   const { api } = loadAdventure();
   let found = 0;

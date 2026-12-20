@@ -11938,6 +11938,13 @@ class StructureGenerator{
         }
 
         t.floor(-5,-5,5,5,path,BLOCK.COBBLE);
+        if(t.record.generatorVersion>=3&&t.variant===2){
+            t.floor(-7,-7,7,7,path,BLOCK.COBBLE);
+            t.fill(-2,1,-2,2,1,2,BLOCK.COBBLE);
+            t.set(0,1,0,BLOCK.WATER);
+            t.set(-2,2,0,BLOCK.LANTERN);
+            t.set(2,2,0,BLOCK.LANTERN);
+        }
 
         // Short diagonal paths join each plot to the main square.
         for(const signX of [-1,1]){
@@ -11949,6 +11956,16 @@ class StructureGenerator{
                         t.set(x,0,z,path);
                         t.foundation(x,z,BLOCK.COBBLE);
                     }
+                }
+            }
+        }
+
+        if(t.record.generatorVersion>=3&&t.variant===1){
+            for(let i=-20;i<=20;i++){
+                for(const side of [-20,20]){
+                    if(side===20&&i>=-5&&i<=5)continue;
+                    t.set(i,0,side,path);t.foundation(i,side,BLOCK.COBBLE);
+                    t.set(side,0,i,path);t.foundation(side,i,BLOCK.COBBLE);
                 }
             }
         }
