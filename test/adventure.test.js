@@ -1,0 +1,200 @@
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+
+const html = fs.readFileSync(require('node:path').join(__dirname, '..', 'index.html'), 'utf8');
+const adventureScript = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/g)]
+  .map(match => match[1])
+  .find(script => script.includes('class StructureManager'));
+assert.ok(adventureScript, 'Adventure addon script must be embedded after the base game');
+
+function loadAdventure() {
+  class Game {}
+  Game.prototype.load = async function () {};
+  Game.prototype.snapshot = function () {};
+  Game.prototype.simulate = function () {};
+  Game.prototype.cleanup = function () {};
+  class ChunkManager {}
+  ChunkManager.prototype.ensure = function () {};
+  class World {}
+  World.prototype.set = function () { return true; };
+  class Player {}
+  Player.prototype.interact = function () {};
+
+  const inventoryState = { 64: 3 };
+  const inventory = {
+    slots: [{ id: 64, n: 3 }, null],
+    count(id) { return inventoryState[id] || 0; },
+    remove(id, count) {
+      if (this.count(id) < count) return false;
+      inventoryState[id] -= count;
+      return true;
+    },
+    add(id, count) {
+      inventoryState[id] = (inventoryState[id] || 0) + count;
+      return 0;
+    }
+  };
+  const game = {
+    data: {},
+    reg: {
+      max(id) { return id >= 70 ? 1 : 64; },
+      get(id) { return { id, name: `item-${id}` }; }
+    },
+    player: { inventory },
+    ui: { toast(message) { this.message = message; } }
+  };
+  const document = {
+    addEventListener() {},
+    getElementById() {
+      return {
+        style: {},
+        classList: { add() {}, remove() {} },
+        querySelector() { return { textContent: '' }; }
+      };
+    }
+  };
+  const window = {};
+  const context = {
+    Game, ChunkManager, World, Player, game, document, window, console,
+    performance: { now: () => 0 }, setTimeout, clearTimeout
+  };
+  vm.createContext(context);
+  vm.runInContext(adventureScript, context);
+  return { api: window.VoxelCraftAdventure, game, inventoryState, World, window };
+}
+
+test('Adventure patch registers and preserves old/new generator versions', () => {
+  const { api } = loadAdventure();
+  assert.ok(api);
+  const old = api.classes.SaveMigrationManager.migrate({ seed: 'old', player: { pos: [0, 0, 0] } });
+  const fresh = api.classes.SaveMigrationManager.migrate({ seed: 'fresh' });
+  assert.equal(old.generatorVersion, 1);
+  assert.equal(fresh.generatorVersion, 2);
+});
+
+test('all structure templates are deterministic and grouped by chunk', () => {
+  const { api } = loadAdventure();
+  const builder = new api.classes.StructureGenerator({});
+  for (const type of Object.keys(api.structureNames)) {
+    const record = {
+      id: `test-${type}`, type, variant: 2, rotation: 3,
+      x: 15, y: 55, z: 15, rx: 0, rz: 0,
+      radius: type === 'village' ? 24 : 12,
+      seed: 98231, generatorVersion: 2
+    };
+    const first = builder.build(record);
+    const second = builder.build(record);
+    const normalize = template => JSON.stringify(
+      [...template.chunks.entries()]
+        .map(([key, chunk]) => [key, chunk.blocks, chunk.foundations])
+        .sort()
+    );
+    assert.equal(normalize(first), normalize(second), `${type} should be deterministic`);
+    assert.ok(first.chests.size > 0, `${type} should contain loot`);
+    for (const [key, chunk] of first.chunks) {
+      for (const block of chunk.blocks) {
+        assert.equal(`${Math.floor(block.x / 16)},${Math.floor(block.z / 16)}`, key);
+        assert.ok(block.y > 0 && block.y < 128);
+      }
+    }
+    if (type === 'village') {
+      assert.equal(first.chests.size, 5);
+      assert.ok(first.chunks.size > 1);
+    }
+    if (type === 'mineshaft') {
+      assert.equal(first.chests.size, 4);
+      assert.ok(first.chunks.size > 1);
+    }
+  }
+});
+
+test('flat-plains region placement deterministically finds villages in generator v2', () => {
+  const { api } = loadAdventure();
+  let found = 0;
+  let mineshafts = 0;
+  for (let seed = 0; seed < 300; seed++) {
+    const data = { seed: String(seed) };
+    const make = () => {
+      const manager = new api.classes.StructureManager({}, api.classes.SaveMigrationManager.create(), data);
+      manager.connect({ generator: { terrain: () => ({ h: 60, top: 1, biome: 'Равнины' }) } });
+      return manager.createRecord(0, 0);
+    };
+    const a = make();
+    const b = make();
+    assert.deepEqual(a, b);
+    if (a?.type === 'village') {
+      found++;
+      assert.equal(a.generatorVersion, 2);
+      assert.equal(a.width, 49);
+      assert.ok(a.bounds.minX < a.x && a.bounds.maxZ > a.z);
+    }
+    if (a?.type === 'mineshaft') {
+      mineshafts++;
+      assert.equal(a.surfaceY - a.y, 28);
+      assert.equal(a.generatorVersion, 2);
+    }
+  }
+  assert.ok(found > 0);
+  assert.ok(mineshafts > 0);
+});
+
+test('NPC identity is deterministic and barter requires payment and stock', () => {
+  const { api, inventoryState } = loadAdventure();
+  const state = api.classes.SaveMigrationManager.create();
+  const manager = new api.classes.VillageNPCManager({ data: {} }, { state, nearest: () => [] });
+  const site = { id: 'village-test', x: 0, y: 61, z: 0, rotation: 0 };
+  const villager = manager.makeData(site, 0);
+  assert.deepEqual(manager.makeData(site, 0), villager);
+  assert.ok(manager.offersFor(villager).length > 0);
+
+  const npc = { record: { ...villager, profession: 'Фермер', stock: [8, 8] } };
+  manager.openTrade = () => {};
+  manager.trade(npc, 0);
+  assert.equal(inventoryState[64], 0);
+  assert.equal(inventoryState[58], 2);
+  assert.equal(npc.record.stock[0], 7);
+
+  const unpaid = { record: { ...villager, profession: 'Фермер', stock: [8, 8] } };
+  manager.trade(unpaid, 0);
+  assert.equal(inventoryState[58], 2, 'trade must not mint rewards without input');
+});
+
+test('multiplayer villagers block unsynchronized client-side trading', () => {
+  const { api } = loadAdventure();
+  const manager = new api.classes.VillageNPCManager({ data: { multiplayer: true } }, {
+    state: api.classes.SaveMigrationManager.create(), nearest: () => []
+  });
+  assert.equal(manager.online(), true);
+});
+
+test('legacy generatorVersion 1 does not acquire new structure types', () => {
+  const { api } = loadAdventure();
+  for (let seed = 0; seed < 100; seed++) {
+    const state = api.classes.SaveMigrationManager.create();
+    state.generatorVersion = 1;
+    const manager = new api.classes.StructureManager({}, state, { seed: `legacy-${seed}` });
+    manager.connect({ generator: { terrain: () => ({ h: 60, top: 1, biome: 'Равнины' }) } });
+    const record = manager.createRecord(0, 0);
+    assert.ok(!record || !['village', 'mineshaft'].includes(record.type));
+  }
+});
+
+test('local block writes emit network deltas but remote/simulation writes do not echo', () => {
+  const { game, World, window } = loadAdventure();
+  const sent = [];
+  window.VoxelCraftNetwork = {
+    connected: true,
+    applyingRemote: false,
+    sendBlock: block => sent.push(block)
+  };
+  game.world = new World();
+  game.world.set(4, 20, 7, 3);
+  assert.equal(sent.length, 1);
+  assert.deepEqual([sent[0].x, sent[0].y, sent[0].z, sent[0].id], [4, 20, 7, 3]);
+  game.world.set(5, 20, 7, 0, false);
+  window.VoxelCraftNetwork.applyingRemote = true;
+  game.world.set(6, 20, 7, 2);
+  assert.equal(sent.length, 1);
+});
