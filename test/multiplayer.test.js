@@ -103,6 +103,15 @@ test('server replicates block changes and includes them in the next join snapsho
   const welcomeB = waitMessage(b, 'welcome');
   b.send(JSON.stringify({ type: 'join', name: 'B', playerId: 'stable-profile-0002', room: room.id }));
   await welcomeB;
+  const group=await Promise.all(Array.from({length:6},(_,index)=>openSocket(port)));
+  sockets.push(...group);
+  const joinedGroup=waitMessages(a,'joined',group.length);
+  const groupWelcomes=group.map((socket,index)=>waitMessage(socket,'welcome').then(welcome=>({welcome,index})));
+  group.forEach((socket,index)=>socket.send(JSON.stringify({type:'join',name:`Guest ${index+1}`,playerId:`guest-profile-${String(index+1).padStart(4,'0')}`,room:room.id})));
+  const [joinedPlayers,...welcomes]=await Promise.all([joinedGroup,...groupWelcomes]);
+  assert.equal(joinedPlayers.length,6);
+  assert.equal(welcomes.length,6);
+  assert.ok(welcomes.every(({welcome})=>welcome.world.seed===initialWorld.world.seed));
   const pongA=waitMessage(a,'net:pong');
   a.send(JSON.stringify({type:'net:ping',nonce:'test-ping-0001'}));
   assert.equal((await pongA).nonce,'test-ping-0001');
