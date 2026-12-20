@@ -21,4 +21,4 @@
 
 ## Последняя проверенная база
 
-`npm test`: 12/12; `node --check server.js`; синтаксис 3 inline-скриптов `index.html`; `git diff --check` — успешно. Реальные два браузера, PostgreSQL round-trip, Render и тест после перезапуска БД пока не выполнены.
+`npm test`: 12/12 (включая WebSocket ping/pong); `node --check server.js`; синтаксис 3 inline-скриптов `index.html`; `git diff --check` — успешно. Локальный сервер на 3001 и HTTP `/`, `/health`, `/metrics`, `/api/rooms` отвечали успешно. Реальные два браузера, PostgreSQL round-trip, Render и тест после перезапуска БД пока не выполнены.
