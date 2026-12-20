@@ -347,6 +347,10 @@ async function onMessage(ws, raw) {
     for (const [other] of roomPeers(roomId,ws)) send(other, { type:'joined', player:peer });
     return;
   }
+  if(msg.type==='net:ping'&&clients.has(ws)){
+    if(typeof msg.nonce!=='string'||msg.nonce.length>64)return;
+    return send(ws,{type:'net:pong',nonce:msg.nonce});
+  }
   if(msg.type==='chat'&&clients.has(ws)){
     const peer=clients.get(ws),now=Date.now();
     if(now-(peer.lastChatAt||0)<700)return;

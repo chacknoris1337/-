@@ -103,6 +103,9 @@ test('server replicates block changes and includes them in the next join snapsho
   const welcomeB = waitMessage(b, 'welcome');
   b.send(JSON.stringify({ type: 'join', name: 'B', playerId: 'stable-profile-0002', room: room.id }));
   await welcomeB;
+  const pongA=waitMessage(a,'net:pong');
+  a.send(JSON.stringify({type:'net:ping',nonce:'test-ping-0001'}));
+  assert.equal((await pongA).nonce,'test-ping-0001');
   const chatB=waitMessage(b,'chat');
   a.send(JSON.stringify({type:'chat',text:' Привет <друзья> '}));
   const chatMessage=await chatB;

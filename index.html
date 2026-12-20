@@ -10408,6 +10408,11 @@ class Game{
     String(F(this.time*1440)%60)
      .padStart(2,"0")+"\n"+
 
+    "Сеть: "+(window.VoxelCraftNetwork?.connected?"подключено":"нет")+"\n"+
+
+    "RTT: "+(Number.isFinite(window.VoxelCraftNetwork?.pingMs)?window.VoxelCraftNetwork.pingMs.toFixed(0)+" ms":"—")+
+    " ± "+(window.VoxelCraftNetwork?.pingJitter?.toFixed(1)||"0")+" ms\n"+
+
     "Seed: "+this.data.seed;
   }
 
@@ -15479,13 +15484,14 @@ console.info(
 </script>
 
 <style>
-#vcMulti{position:fixed;left:12px;top:12px;right:auto;z-index:10000;background:#173536ee;border:2px solid #8aa98b;padding:8px;color:#fff;font:14px Consolas,monospace;max-width:270px}#vcMulti button,#vcMulti input{padding:6px;min-height:32px;margin:2px}#vcMulti .vcrow{display:flex;gap:3px}#vcStatus{font-size:12px;margin-top:4px;color:#d5e8ae}.vcrooms{max-height:150px;overflow:auto;border-top:1px solid #8aa98b;margin:5px 0}.vcroomitem{display:block;width:100%;text-align:left;background:#284c43;margin:3px 0;padding:6px!important;font-size:12px}.vcroomitem span{float:right;color:#d5e8ae}
+#vcMulti{position:fixed;left:12px;top:12px;right:auto;z-index:10000;background:#173536ee;border:2px solid #8aa98b;padding:8px;color:#fff;font:14px Consolas,monospace;max-width:270px}#vcMulti button,#vcMulti input{padding:6px;min-height:32px;margin:2px}#vcMulti .vcrow{display:flex;gap:3px}#vcStatus{font-size:12px;margin-top:4px;color:#d5e8ae}.vcrooms{max-height:150px;overflow:auto;border-top:1px solid #8aa98b;margin:5px 0}.vcroomitem{display:block;width:100%;text-align:left;background:#284c43;margin:3px 0;padding:6px!important;font-size:12px}.vcroomitem span{float:right;color:#d5e8ae}#vcPlayerList{position:fixed;z-index:10001;left:50%;top:18%;transform:translateX(-50%);min-width:240px;max-width:80vw;padding:12px 18px;background:#111d;border:1px solid #9ab;color:#fff;font:14px Consolas,monospace;text-align:center;pointer-events:none}#vcPlayerList h3{margin:0 0 8px;color:#d5e8ae}#vcPlayerList .vcPlayerRow{display:flex;justify-content:space-between;gap:24px;padding:3px 0}
 </style>
 <div id="vcMulti"><button id="vcMultiToggle">🌐 Мультиплеер</button><div id="vcForm" hidden><div class="vcrow"><input id="vcName" maxlength="20" placeholder="Ваше имя" value="Игрок"></div><div class="vcrow"><input id="vcServerName" maxlength="32" placeholder="Название вашего мира"><button id="vcCreate">Создать сервер</button></div><button id="vcRefresh">Обновить список</button><div id="vcRooms" class="vcrooms">Загрузка списка…</div><div class="vcrow"><input id="vcRoom" maxlength="6" placeholder="Код сервера"></div><button id="vcConnect">Подключиться</button><button id="vcDisconnect" hidden>Выйти</button><div id="vcStatus">Не подключено</div><div id="vcChatLog" aria-live="polite" style="max-height:130px;overflow:auto;font-size:12px;margin-top:5px"></div><div class="vcrow"><input id="vcChatInput" maxlength="180" placeholder="Сообщение чата"><button id="vcChatSend" type="button">Отправить</button></div></div></div>
 <script>
 (()=>{
  const panel=document.getElementById('vcForm'), status=document.getElementById('vcStatus');
- let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastFrame=performance.now();
+ const playerList=document.createElement('div');playerList.id='vcPlayerList';playerList.hidden=true;document.body.appendChild(playerList);
+ let socket=null, self='', peers=new Map(), peerStates=new Map(), pendingBlockActions=new Map(), actionCounter=0, reconnectAttempts=0, reconnectTimer=null, manualDisconnect=false, worldReady=false, lastSent=0, lastPlayerSave=0, lastPing=0, pingNonce='', pingSentAt=0, pingMs=null, pingJitter=0, lastFrame=performance.now();
  function loadPlayerId(){
    try{
      let id=localStorage.getItem('VoxelCraftPlayerId');
@@ -15500,11 +15506,14 @@ console.info(
  const say=t=>status.textContent=t;
  const chatLog=document.getElementById('vcChatLog'),chatInput=document.getElementById('vcChatInput');
  function addChat(name,text){const row=document.createElement('div');row.textContent=name+': '+text;chatLog.appendChild(row);while(chatLog.children.length>60)chatLog.firstChild.remove();chatLog.scrollTop=chatLog.scrollHeight}
+ function drawPlayerList(){playerList.replaceChildren();const heading=document.createElement('h3');heading.textContent=`Игроки · ${peerStates.size+(self?1:0)}`;playerList.appendChild(heading);const rows=[{id:self,name:document.getElementById('vcName').value||'Игрок',local:true},...peerStates.values()].filter(player=>player.id);for(const player of rows){const row=document.createElement('div');row.className='vcPlayerRow';const name=document.createElement('span');name.textContent=(player.name||'Игрок')+(player.local?' (вы)':'');row.appendChild(name);playerList.appendChild(row)}}
  function sendChat(){const text=chatInput.value.trim();if(!text||!socket||socket.readyState!==1)return;say('');socket.send(JSON.stringify({type:'chat',text}));chatInput.value=''}
  document.getElementById('vcChatSend').onclick=sendChat;
  chatInput.addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();sendChat()}});
  const roomsBox=document.getElementById('vcRooms');
  async function refreshRooms(){roomsBox.textContent='Загрузка списка…';try{const r=await fetch('/api/rooms');const data=await r.json();roomsBox.replaceChildren();if(!data.rooms.length){roomsBox.textContent='Пока нет серверов. Создайте свой!';return}for(const room of data.rooms){const b=document.createElement('button');b.className='vcroomitem';b.textContent=room.name+' · '+room.id;const count=document.createElement('span');count.textContent='Игроков: '+room.players;b.appendChild(count);b.onclick=()=>{document.getElementById('vcRoom').value=room.id;say('Выбран сервер: '+room.name)};roomsBox.appendChild(b)}}catch{roomsBox.textContent='Не удалось загрузить список серверов'}}
+ document.addEventListener('keydown',event=>{if(event.code==='Tab'&&typeof game!=='undefined'&&game.state==='play'&&socket?.readyState===1){event.preventDefault();drawPlayerList();playerList.hidden=false}});
+ document.addEventListener('keyup',event=>{if(event.code==='Tab')playerList.hidden=true});
  document.getElementById('vcMultiToggle').onclick=()=>{panel.hidden=!panel.hidden;if(!panel.hidden)refreshRooms()};
  document.getElementById('vcRefresh').onclick=refreshRooms;
  document.getElementById('vcCreate').onclick=async()=>{const name=document.getElementById('vcServerName').value.trim();if(!name){say('Введите название мира');return}try{const r=await fetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})});const data=await r.json();if(!r.ok)throw Error(data.error||'Не удалось создать');document.getElementById('vcRoom').value=data.room.id;say('Сервер создан · код для друзей: '+data.room.id+' · загрузка мира…');await refreshRooms();document.getElementById('vcConnect').click()}catch(e){say(e.message)}};
@@ -15515,8 +15524,8 @@ console.info(
    body.userData.targetPosition=new THREE.Vector3(p.x,p.y+.85,p.z);body.userData.targetYaw=p.yaw||0;
    game.scene.add(body); peers.set(p.id,body);
  }
- function update(p){peerStates.set(p.id,p);if(!worldReady)return;let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.userData.targetPosition.set(p.x,p.y+.85,p.z);m.userData.targetYaw=p.yaw||0}}
- function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id);peerStates.delete(id)}
+ function update(p){peerStates.set(p.id,p);if(!playerList.hidden)drawPlayerList();if(!worldReady)return;let m=peers.get(p.id);if(!m){makeAvatar(p);m=peers.get(p.id)} if(m){m.userData.targetPosition.set(p.x,p.y+.85,p.z);m.userData.targetYaw=p.yaw||0}}
+ function remove(id){const m=peers.get(id);if(m&&typeof game!=="undefined"&&game.scene){game.scene.remove(m);m.geometry.dispose();m.material.dispose()}peers.delete(id);peerStates.delete(id);if(!playerList.hidden)drawPlayerList()}
  document.getElementById('vcConnect').onclick=()=>{
    manualDisconnect=false;
    if(socket&&socket.readyState<2)return;
@@ -15526,8 +15535,9 @@ console.info(
    socket.onopen=()=>socket.send(JSON.stringify({type:'join',playerId,name:document.getElementById('vcName').value||'Игрок',room:document.getElementById('vcRoom').value||'мир'}));
    socket.onmessage=async e=>{let m;try{m=JSON.parse(e.data)}catch{return}
      if(m.type==='error'){manualDisconnect=true;clearTimeout(reconnectTimer);say(m.message);socket.close();return}
-     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
+     if(m.type==='welcome'){reconnectAttempts=0;clearTimeout(reconnectTimer);pendingBlockActions.clear();pingNonce='';worldReady=false;self=m.id;(m.players||[]).forEach(update);say('Подключено · создание мира по seed '+(m.world?.seed||'…'));document.getElementById('vcDisconnect').hidden=false;document.getElementById('vcConnect').hidden=true;if(m.world&&typeof game!=="undefined"){const saved=m.playerState||{};await game.load({...m.world,...(saved.player?{player:saved.player,time:saved.time,elapsed:saved.elapsed}:{}),adventure:{...(m.world.adventure||{}),generatorVersion:m.world.generatorVersion||3,achievements:saved.achievements||{}},multiplayer:true});if(socket?.readyState!==1)return;worldReady=true;peerStates.forEach(update)}else say('Сервер не передал данные мира')}
      if(m.type==='joined'){update(m.player);say('Игрок присоединился')}
+     if(m.type==='net:pong'&&m.nonce===pingNonce){const sample=performance.now()-pingSentAt;if(Number.isFinite(sample)){pingJitter=pingMs===null?0:pingJitter*.75+Math.abs(sample-pingMs)*.25;pingMs=sample}pingNonce=''}
      if(m.type==='chat')addChat(m.name||'Игрок',m.text||'');
      if(m.type==='position')update(m.player);
      if(m.type==='block:update')window.VoxelCraftNetwork?.applyRemote(m);
@@ -15535,7 +15545,7 @@ console.info(
      if(m.type==='position:error'||m.type==='player:error')say(m.message);
      if(m.type==='left'){remove(m.id);say('Игрок вышел')}
    };
-   socket.onclose=()=>{worldReady=false;document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear();if(!manualDisconnect&&document.getElementById('vcRoom').value.trim()){const delay=Math.min(30000,1000*2**Math.min(reconnectAttempts,5));reconnectAttempts++;say(`Соединение потеряно · повтор через ${Math.ceil(delay/1000)} с`);clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>document.getElementById('vcConnect').click(),delay)}else say('Отключено')};
+   socket.onclose=()=>{worldReady=false;pingNonce='';playerList.hidden=true;document.getElementById('vcDisconnect').hidden=true;document.getElementById('vcConnect').hidden=false;[...peers.keys()].forEach(remove);peerStates.clear();if(!manualDisconnect&&document.getElementById('vcRoom').value.trim()){const delay=Math.min(30000,1000*2**Math.min(reconnectAttempts,5));reconnectAttempts++;say(`Соединение потеряно · повтор через ${Math.ceil(delay/1000)} с`);clearTimeout(reconnectTimer);reconnectTimer=setTimeout(()=>document.getElementById('vcConnect').click(),delay)}else say('Отключено')};
    socket.onerror=()=>say('Ошибка соединения — проверьте адрес Render');
  };
  document.getElementById('vcDisconnect').onclick=()=>{manualDisconnect=true;clearTimeout(reconnectTimer);reconnectAttempts=0;socket?.close()};
@@ -15543,7 +15553,7 @@ console.info(
    if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
    socket.send(JSON.stringify({type:'player:save',playerId,state:{player:game.player.save(),time:game.time,elapsed:game.elapsed,achievements:window.VoxelCraftAdventure?.achievementState||{}}}));
  }
- function tick(){requestAnimationFrame(tick);const now=performance.now(),dt=Math.min(.1,Math.max(0,(now-lastFrame)/1000));lastFrame=now;if(worldReady){const alpha=1-Math.exp(-dt*14);peers.forEach(body=>{const target=body.userData.targetPosition;if(target)body.position.lerp(target,alpha);const current=body.rotation.y||0,diff=Math.atan2(Math.sin((body.userData.targetYaw||0)-current),Math.cos((body.userData.targetYaw||0)-current));body.rotation.y=current+diff*alpha})}if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
+ function tick(){requestAnimationFrame(tick);const now=performance.now(),dt=Math.min(.1,Math.max(0,(now-lastFrame)/1000));lastFrame=now;if(worldReady){const alpha=1-Math.exp(-dt*14);peers.forEach(body=>{const target=body.userData.targetPosition;if(target)body.position.lerp(target,alpha);const current=body.rotation.y||0,diff=Math.atan2(Math.sin((body.userData.targetYaw||0)-current),Math.cos((body.userData.targetYaw||0)-current));body.rotation.y=current+diff*alpha})}if(socket?.readyState===1){if(pingNonce&&now-pingSentAt>8000)pingNonce='';if(!pingNonce&&now-lastPing>=5000){lastPing=now;pingSentAt=now;pingNonce=`${Date.now()}-${++actionCounter}`;socket.send(JSON.stringify({type:'net:ping',nonce:pingNonce}))}}if(!socket||socket.readyState!==1||typeof game==="undefined"||!game.player)return;
    if(game.state==='play'&&now-lastSent>=80){
      lastSent=now;const p=game.player.pos;
      socket.send(JSON.stringify({type:'position',x:p.x,y:p.y,z:p.z,yaw:game.player.yaw}));
@@ -15553,6 +15563,8 @@ console.info(
  const network={
    applyingRemote:false,
    get connected(){return !!socket&&socket.readyState===1},
+   get pingMs(){return pingMs},
+   get pingJitter(){return pingJitter},
    sendBlock(block){
      if(socket?.readyState!==1)return;
      const actionId=window.crypto?.randomUUID?window.crypto.randomUUID():`block-${Date.now()}-${++actionCounter}`;
