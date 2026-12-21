@@ -47,4 +47,7 @@ test('legacy base block IDs and key progression resources remain unchanged',()=>
   assert.equal(registry.get(104).name,'Книжная полка');
   assert.equal(registry.get(39).pistonMovable,false);
   assert.equal(registry.get(10).collisionShape,'none');
+  assert.equal(registry.get(3).minToolTier,1);
+  assert.equal(registry.get(23).minToolTier,3);
+  assert.deepEqual(registry.get(15).drops.map(drop=>[drop.id,drop.chance]),[[56,.1],[57,.13],[50,.27]]);
 });

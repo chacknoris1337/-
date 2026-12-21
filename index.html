@@ -1504,8 +1504,9 @@ class BlockRegistry{
    block.internalName=`${item?'item':'block'}_${id}`;
    block.category=category;
    block.blastResistance=Number.isFinite(block.hardness)?Math.max(0,block.hardness*3):3600000;
-   block.minToolTier=({22:2,23:3,24:3,38:4})[id]||0;
+   block.minToolTier=({3:1,4:1,21:1,22:2,23:3,24:3,25:1,30:1,38:4})[id]||0;
    block.drops=block.drop? [{id:block.drop,count:1,chance:1}]:[];
+   if(id===15||id===16)block.drops=[{id:56,count:1,chance:.1},{id:57,count:1,chance:.13},{id:50,count:1,chance:.27}];
    block.collisionShape=block.liquid||block.plant||block.flat?'none':'cube';
    block.lightLevel=({32:14,42:13})[id]||0;
    block.lightOpacity=block.transparent?0:15;
@@ -3287,6 +3288,17 @@ class ChunkManager{
  }
 }
 
+function leafHasLogSupport(world,x,y,z){
+ let unknown=false;
+ for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++)for(let dz=-4;dz<=4;dz++){
+  if(Math.max(Math.abs(dx),Math.abs(dy),Math.abs(dz))>4)continue;
+  const nx=x+dx,nz=z+dz;
+  if(!world.loaded(nx,nz)){unknown=true;continue;}
+  if([12,13,14].includes(world.get(nx,y+dy,nz)))return true;
+ }
+ return unknown?null:false;
+}
+
 class World{
 
  constructor(data){
@@ -3456,7 +3468,25 @@ class World{
 
    const below=this.get(x,y-1,z);
 
-   if(
+   if(id===15||id===16){
+
+    const supported=leafHasLogSupport(this,x,y,z);
+
+    if(supported===false){
+
+     this.set(x,y,z,0,false);
+
+     for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
+      if(!dx&&!dy&&!dz)continue;
+      this.schedule(x+dx,y+dy,z+dz,0);
+     }
+
+    }else if(supported===null){
+
+     this.schedule(x,y,z,0);
+    }
+
+   }else if(
     [5,6].includes(id)&&
     [0,10,11].includes(below)
    ){
@@ -3898,10 +3928,10 @@ class Crafting{
 
   this.recipes=[];
 
-  const add=(out,n,need,bench=false)=>{
+  const add=(out,n,need,bench=false,pattern=null)=>{
 
    this.recipes.push({
-    out,n,need,bench
+    out,n,need,bench,pattern
    });
   };
 
@@ -3949,18 +3979,26 @@ class Crafting{
 
   add(104,1,{17:6,50:3},true);
 
+  const toolPatterns=[
+   [["M","M","M"],[null,50,null],[null,50,null]],
+   [["M","M"],["M",50],[null,50]],
+   [["M"],[50],[50]],
+   [["M"],["M"],[50]],
+   [["M","M"],[50,null],[50,null]]
+  ];
   for(let id=70;id<100;id++){
 
-   const b=game.reg.get(id);
-
+   const b=game.reg.get(id),toolIndex=(id-70)%5;
+   const pattern=toolPatterns[toolIndex].map(row=>row.map(cell=>cell==='M'?b.ingredient:cell));
    add(
     id,
     1,
     {
      50:b.tool==="sword"?1:2,
-     [b.ingredient]:[3,3,1,2,2][(id-70)%5]
+     [b.ingredient]:[3,3,1,2,2][toolIndex]
     },
-    true
+    true,
+    pattern
    );
   }
 
@@ -3990,6 +4028,26 @@ class Crafting{
   };
  }
 
+ matchesPattern(slots,pattern){
+  const size=Math.round(Math.sqrt(slots.length));
+  if(size*size!==slots.length)return false;
+  const height=pattern.length,width=Math.max(...pattern.map(row=>row.length));
+  if(height>size||width>size)return false;
+  for(const mirrored of [false,true])for(let oy=0;oy<=size-height;oy++)for(let ox=0;ox<=size-width;ox++){
+   let matches=true;
+   for(let y=0;y<size&&matches;y++)for(let x=0;x<size;x++){
+    const py=y-oy,px=x-ox;
+    let expected=null;
+    if(py>=0&&py<height&&px>=0&&px<width){
+     const row=pattern[py];expected=row[mirrored?width-1-px:px]??null;
+    }
+    if((slots[y*size+x]?.id??null)!==expected){matches=false;break}
+   }
+   if(matches)return true;
+  }
+  return false;
+ }
+
  matchGrid(slots,bench){
   const counts={};
   for(const stack of slots)if(stack)counts[stack.id]=(counts[stack.id]||0)+stack.n;
@@ -3997,7 +4055,8 @@ class Crafting{
   return this.recipes.find(recipe=>
    (!recipe.bench||bench)&&
    Object.keys(recipe.need).length===keys.length&&
-   Object.entries(recipe.need).every(([id,n])=>counts[id]===n)
+   Object.entries(recipe.need).every(([id,n])=>counts[id]===n)&&
+   (!recipe.pattern||this.matchesPattern(slots,recipe.pattern))
   )||null;
  }
 
@@ -4972,19 +5031,7 @@ class Player{
   const tier=
    tool.tool==="pick"?tool.tier:0;
 
-  const required=({
-
-   3:1,
-   4:1,
-   21:1,
-   22:2,
-   23:3,
-   24:3,
-   25:1,
-   30:1,
-   38:4
-
-  })[id]||0;
+  const required=block.minToolTier||0;
 
   if(!w.set(x,y,z,0))return;
 
@@ -5018,22 +5065,24 @@ class Player{
 
   if(!game.creative&&tier>=required){
 
-   let drop=block.drop;
+   let drops=block.drops||[];
 
    if(id===15||id===16){
 
-    const r=Math.random();
-
-    drop=
-     r<.1?56:
-     r<.23?57:
-     r<.5?50:0;
+    let roll=Math.random();
+    drops=[];
+    for(const candidate of block.drops||[]){
+     if(roll<candidate.chance){drops=[{...candidate,chance:1}];break}
+     roll-=candidate.chance;
+    }
    }
 
-   if(drop){
+   for(const drop of drops){
+
+    if(Math.random()>drop.chance)continue;
 
     game.items.drop(
-     {id:drop,n:1},
+     {id:drop.id,n:drop.count},
      V(x+.5,y+.5,z+.5)
     );
    }
