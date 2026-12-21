@@ -1372,15 +1372,16 @@ class TextureGenerator{
 
   // Replace matching generated atlas tiles with the supplied pixel textures.
   const overrides=[
-   ['wool_colored_white.png',33],
-   ['stonebrick.png',20],['stonebrick_mossy.png',41],
-   ['tnt_bottom.png',45],['torch_on.png',32],
-   ['water_still.png',10],['wheat_stage_7.png',48],
-   ['sand.png',5],['snow.png',8],['stone.png',3],
-   ['sandstone_normal.png',40],['sapling_oak.png',47]
+   ['wool_colored_white.png',33,0],
+   ['stonebrick.png',20,0],['stonebrick_mossy.png',41,0],
+   ['tnt_side.png',45,0],['tnt_top.png',45,1],['tnt_bottom.png',45,2],['torch_on.png',32,0],
+   ['water_still.png',10,0],['wheat_stage_7.png',48,0],
+   ['sand.png',5,0],['snow.png',8,0],['stone.png',3,0],
+   ['sandstone_normal.png',40,0],['sapling_oak.png',47,0],
+   ['tallgrass.png',36,0],['log_birch.png',14,0],['log_spruce_top.png',13,1],['mushroom_brown.png',37,0]
   ];
-  for(const [file,id] of overrides){
-   const tileIndex=this.tiles[id]?.[0];
+  for(const [file,id,face] of overrides){
+   const tileIndex=this.tiles[id]?.[face];
    if(tileIndex===undefined)continue;
    const image=new Image();
    image.onload=()=>{
