@@ -5193,7 +5193,7 @@ class AudioManager{
 
 function itemGeometry(id,size=1){
 
- const flatItem=!!game.reg.get(id).item;
+ const flatItem=!!game.reg.get(id).item||id===32;
  const geometry=flatItem
   ?new THREE.PlaneGeometry(size*.88,size*.88)
   :new THREE.BoxGeometry(size,size,size);
