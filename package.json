@@ -1,1 +1,1 @@
-{"name":"voxelcraft-multiplayer","version":"1.0.0","private":true,"scripts":{"start":"node server.js","test":"node --test"},"dependencies":{"pg":"^8.23.1","ws":"^8.18.0"}}
+{"name":"voxelcraft-multiplayer","version":"1.0.0","private":true,"scripts":{"start":"node server.js","test":"node --test","build:yandex":"node scripts/build-yandex.js"},"dependencies":{"pg":"^8.23.1","ws":"^8.18.0"}}

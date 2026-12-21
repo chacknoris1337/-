@@ -13,7 +13,7 @@ const registry=new Function('F',`${html.slice(registryStart,registryEnd)};return
 test('block registry preserves stable unique IDs and complete baseline metadata',()=>{
   const ids=registry.blocks.filter(Boolean).map(block=>block.id);
   assert.equal(new Set(ids).size,ids.length,'block IDs must be unique');
-  assert.equal(ids.length,335,'defined legacy and texture-pack blocks keep unique stable IDs');
+  assert.equal(ids.length,335,'defined legacy and texture-pack block slots keep unique stable IDs');
   for(const block of registry.blocks.filter(Boolean)){
     assert.equal(typeof block.internalName,'string');
     assert.ok(block.category);
@@ -50,4 +50,15 @@ test('legacy base block IDs and key progression resources remain unchanged',()=>
   assert.equal(registry.get(3).minToolTier,1);
   assert.equal(registry.get(23).minToolTier,3);
   assert.deepEqual(registry.get(15).drops.map(drop=>[drop.id,drop.chance]),[[56,.1],[57,.13],[50,.27]]);
+});
+
+test('eight wheat art variants are registered for the crop growth states',()=>{
+ const stages=registry.blocks.filter(block=>/^Пшеница · стадия \d+$/.test(block?.name||''));
+ assert.equal(stages.length,8);
+ stages.sort((a,b)=>Number(a.name.match(/\d+$/)[0])-Number(b.name.match(/\d+$/)[0]));
+ stages.forEach((block,index)=>{
+  assert.equal(block.name,`Пшеница · стадия ${index+1}`);
+  assert.equal(block.plant,true);
+  assert.equal(block.textureFaces[0][0],`wheat_stage_${index}.png`);
+ });
 });

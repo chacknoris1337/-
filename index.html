@@ -945,6 +945,7 @@ const SEA=42;
 const DEFAULT_KEYBINDS={forward:'KeyW',backward:'KeyS',left:'KeyA',right:'KeyD',jump:'Space',sprint:'ControlLeft',crouch:'ShiftLeft',inventory:'KeyE',drop:'KeyQ',fly:'KeyF',pause:'Escape'};
 function boundKey(action){return game?.settings?.keybinds?.[action]||DEFAULT_KEYBINDS[action]}
 function keyDown(keys,action){return !!keys[boundKey(action)]}
+function isFlightDoubleTap(previous,now){return Number.isFinite(previous)&&Number.isFinite(now)&&previous>0&&now>=previous&&now-previous<=320}
 function actionKey(action,code){return code===boundKey(action)}
 function keyLabel(code){return ({Space:'Пробел',ShiftLeft:'Левый Shift',ShiftRight:'Правый Shift',ControlLeft:'Левый Ctrl',ControlRight:'Правый Ctrl',Escape:'Esc',Tab:'Tab'})[code]||String(code||'').replace(/^Key/,'').replace(/^Digit/,'')}
 
@@ -1507,6 +1508,9 @@ class BlockRegistry{
    block.minToolTier=({3:1,4:1,21:1,22:2,23:3,24:3,25:1,30:1,38:4})[id]||0;
    block.drops=block.drop? [{id:block.drop,count:1,chance:1}]:[];
    if(id===15||id===16)block.drops=[{id:56,count:1,chance:.1},{id:57,count:1,chance:.13},{id:50,count:1,chance:.27}];
+   if(id===153)block.drops=[{id:246,count:1,chance:.05}];
+   if(id===155)block.drops=[{id:248,count:1,chance:.05}];
+   if(id===157)block.drops=[{id:249,count:1,chance:.05}];
    block.collisionShape=block.liquid||block.plant||block.flat?'none':'cube';
    block.lightLevel=({32:14,42:13})[id]||0;
    block.lightOpacity=block.transparent?0:15;
@@ -3155,6 +3159,8 @@ class ChunkManager{
    }
   }
 
+  registerGeneratedCrops(this.world,chunk,cx,cz,game.elapsed);
+
   this.mark(cx,cz);
 
   this.mark(cx+1,cz);
@@ -3288,15 +3294,109 @@ class ChunkManager{
  }
 }
 
+const LEAF_BLOCK_IDS=new Set([15,16,153,155,157]);
+const SAPLING_TREE_MAP=Object.freeze({246:Object.freeze({log:152,leaves:153}),247:Object.freeze({log:14,leaves:15}),248:Object.freeze({log:154,leaves:155}),249:Object.freeze({log:156,leaves:157}),250:Object.freeze({log:13,leaves:16}),257:Object.freeze({log:12,leaves:15})});
+const SAPLING_ID_SET=new Set(Object.keys(SAPLING_TREE_MAP).map(Number));
+const BASE_CROP_ID_SET=new Set([34,37,47,48,204,205,206,208,209,229,245]);
+function isLeafBlock(id){return LEAF_BLOCK_IDS.has(id)}
+function isMushroomBlock(id){return id===37||id===229}
+
+function hasSkyAccess(world,x,y,z){
+ if(world.loaded&&!world.loaded(x,z))return false;
+ for(let above=y+1;above<128;above++){
+  const id=world.get(x,above,z);if(!id)continue;
+  const block=game.reg.get(id);
+  if((block?.lightOpacity??(block?.transparent?0:15))>0)return false;
+ }
+ return true;
+}
+
+function treeForSapling(id){return SAPLING_TREE_MAP[id]||null}
+
 function leafHasLogSupport(world,x,y,z){
+ const logs=[12,13,14,152,154,156];
  let unknown=false;
  for(let dy=-4;dy<=4;dy++)for(let dx=-4;dx<=4;dx++)for(let dz=-4;dz<=4;dz++){
   if(Math.max(Math.abs(dx),Math.abs(dy),Math.abs(dz))>4)continue;
   const nx=x+dx,nz=z+dz;
   if(!world.loaded(nx,nz)){unknown=true;continue;}
-  if([12,13,14].includes(world.get(nx,y+dy,nz)))return true;
+  if(logs.includes(world.get(nx,y+dy,nz)))return true;
  }
  return unknown?null:false;
+}
+
+function canPlaceCactus(world,x,y,z){
+ if(world.get(x,y-1,z)!==5)return false;
+ return ![[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz])=>{
+  const neighbor=world.get(x+dx,y,z+dz);
+  return neighbor!==0;
+ });
+}
+
+function touchingCactus(world,pos,height){
+ for(let x=Math.floor(pos.x-.29);x<=Math.floor(pos.x+.29);x++)
+  for(let y=Math.floor(pos.y+.05);y<=Math.floor(pos.y+height-.05);y++)
+   for(let z=Math.floor(pos.z-.29);z<=Math.floor(pos.z+.29);z++)
+    if(world.get(x,y,z)===34)return true;
+ return false;
+}
+
+function canPlacePlant(world,id,x,y,z,face=null){
+ const support=world.get(x,y-1,z);
+ if(id===208||id===209){
+  if(!face)return false;
+  return [12,13,14,152,154,156].includes(world.get(x-face[0],y-face[1],z-face[2]));
+ }
+ if(id===245){
+  if(support===245){let height=0;for(let yy=y-1;yy>=1&&world.get(x,yy,z)===245;yy--)height++;return height<3}
+  if(![1,2,5,46].includes(support))return false;
+  return [[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz])=>world.get(x+dx,y-1,z+dz)===10);
+ }
+ if(id===47||[204,205,206].includes(id))return support===46;
+ if(isMushroomBlock(id))return [1,2].includes(support)&&((game.lighting?.daylight??1)<.45||!hasSkyAccess(world,x,y,z));
+ if(treeForSapling(id))return [1,2].includes(support);
+ const block=game.reg.get(support);
+ return !!block?.solid&&!block.liquid&&!block.plant;
+}
+
+function initialCropState(blockId,now,random=Math.random){
+ const type=blockId===47?'wheat':[204,205].includes(blockId)?'carrot':blockId===208?'cocoa':blockId===245?'cane':blockId===34?'cactus':isMushroomBlock(blockId)?'mushroom':treeForSapling(blockId)?'sapling':null;
+ if(!type||blockId===206||blockId===209)return null;
+ const stage=blockId===205?1:0;
+ return{type,stage,nextAt:now+20+random()*15};
+}
+
+function registerGeneratedCrops(world,chunk,cx,cz,now){
+ const data=chunk.data;
+ for(let index=256;index<data.length;index++){
+  const block=data[index];if(!world.isCropBlock(block))continue;
+  const x=index&15,z=(index>>4)&15,y=index>>8;
+  const key=(cx*16+x)+','+y+','+(cz*16+z);
+  if(Object.prototype.hasOwnProperty.call(world.crops,key))continue;
+  const state=initialCropState(block,now);if(state)world.crops[key]=state;
+ }
+}
+
+function normalizeCropStates(input){
+ const result={};if(!input||typeof input!=='object'||Array.isArray(input))return result;
+ for(const [key,value] of Object.entries(input)){
+  if(!/^-?\d+,-?\d+,-?\d+$/.test(key))continue;
+  const [,ys]=key.split(',');const y=Number(ys);if(y<1||y>=128)continue;
+  if(Number.isFinite(value)&&typeof value==='number'){result[key]=value;continue}
+  if(!value||typeof value!=='object'||Array.isArray(value)||!Number.isFinite(value.nextAt))continue;
+  const validTypes=['wheat','carrot','cocoa','cane','cactus','mushroom','sapling'];
+  const type=validTypes.includes(value.type)?value.type:value.type==null&&Number.isFinite(value.stage)?'legacy':null;if(!type)continue;
+  result[key]={type,stage:Number.isFinite(value.stage)?Math.max(0,Math.floor(value.stage)):0,nextAt:value.nextAt};
+ }
+ return result;
+}
+
+function advanceWheatCrop(currentId,state,stageIds,now,canGrow,delay=()=>25,ripeId=48){
+ if(now<(state.nextAt||0))return null;
+ if(!canGrow)return{blockId:currentId,state:{...state,nextAt:now+12}};
+ const stage=clamp(Math.floor(state.stage||0),0,stageIds.length);
+ if(stage<stageIds.length)return{blockId:stageIds[stage],state:{...state,stage:stage+1,nextAt:now+delay()}};
+ return{blockId:ripeId,state:null};
 }
 
 class World{
@@ -3316,7 +3416,11 @@ class World{
 
   this.furnaces=data.furnaces||{};
 
-  this.crops=data.crops||{};
+  this.crops=normalizeCropStates(data.crops);
+
+  this.wheatStages=game.reg.blocks.filter(block=>/^Пшеница · стадия \d+$/.test(block?.name||'')).sort((a,b)=>Number(a.name.match(/\d+$/)[0])-Number(b.name.match(/\d+$/)[0])).map(block=>block.id);
+  this.wheatStageSet=new Set(this.wheatStages);
+  this.cropBlockSet=new Set([...BASE_CROP_ID_SET,...this.wheatStages,...SAPLING_ID_SET]);
 
   this.manager=new ChunkManager(this);
 
@@ -3326,6 +3430,12 @@ class World{
 
   this.timer=0;
  }
+
+ isWheatBlock(id){return id===47||id===48||(this.wheatStageSet?this.wheatStageSet.has(id):this.wheatStages.includes(id))}
+ isCarrotBlock(id){return id===204||id===205||id===206}
+ isCocoaBlock(id){return id===208||id===209}
+ isSaplingBlock(id){return !!treeForSapling(id)}
+ isCropBlock(id){return this.cropBlockSet?this.cropBlockSet.has(id):BASE_CROP_ID_SET.has(id)||this.wheatStages?.includes(id)||SAPLING_ID_SET.has(id)}
 
  loaded(x,z){
 
@@ -3399,13 +3509,10 @@ class World{
 
   const p=posKey(x,y,z);
 
-  if(old===47)delete this.crops[p];
+  if(this.isCropBlock(old))delete this.crops[p];
 
-  if(id===47){
-
-   this.crops[p]=
-    game.elapsed+40+Math.random()*45;
-  }
+  const cropState=initialCropState(id,game.elapsed);
+  if(cropState)this.crops[p]=cropState;
 
   if(notify){
 
@@ -3464,16 +3571,22 @@ class World{
 
    this.pending.delete(k);
 
-   const id=this.get(x,y,z);
+   if(!this.loaded(x,z)){
+    this.schedule(x,y,z,level);
+    continue;
+   }
 
+   const id=this.get(x,y,z);
    const below=this.get(x,y-1,z);
 
-   if(id===15||id===16){
+   if(isLeafBlock(id)){
 
     const supported=leafHasLogSupport(this,x,y,z);
 
     if(supported===false){
 
+     let roll=Math.random();
+     for(const drop of game.reg.get(id).drops||[]){if(roll<drop.chance){game.items.drop({id:drop.id,n:drop.count},V(x+.5,y+.5,z+.5));break}roll-=drop.chance}
      this.set(x,y,z,0,false);
 
      for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++)for(let dz=-1;dz<=1;dz++){
@@ -3486,6 +3599,12 @@ class World{
      this.schedule(x,y,z,0);
     }
 
+   }else if(id!==0&&game.reg.get(id).plant&&!this.isCropBlock(id)){
+    const support=game.reg.get(below);
+    if(!support?.solid||support.liquid||support.plant){
+     this.set(x,y,z,0,false);
+     for(const drop of game.reg.get(id).drops||[])if(Math.random()<=drop.chance)game.items.drop({id:drop.id,n:drop.count},V(x+.5,y+.5,z+.5));
+    }
    }else if(
     [5,6].includes(id)&&
     [0,10,11].includes(below)
@@ -3539,21 +3658,101 @@ class World{
    }
   }
 
-  for(const [k,time] of
-   Object.entries(this.crops)){
-
-   if(game.elapsed<time)continue;
+  for(const [k,state] of Object.entries(this.crops)){
 
    const [x,y,z]=k.split(",").map(Number);
-
    if(!this.loaded(x,z))continue;
+   const current=this.get(x,y,z);
+   if(!this.isCropBlock(current)){delete this.crops[k];continue}
 
-   if(this.get(x,y,z)===47){
-
-    this.set(x,y,z,48);
+   // Backward compatibility: old saves stored a single mature-at timestamp.
+   if(typeof state==='number'){
+    if(game.elapsed<state)continue;
+    if(current===47)this.set(x,y,z,48,false);
+    delete this.crops[k];continue;
+   }
+   if(!state||typeof state!=='object'||game.elapsed<(state.nextAt||0))continue;
+   if(state.type==='legacy'){
+    state.type=this.isWheatBlock(current)?'wheat':this.isCarrotBlock(current)?'carrot':this.isCocoaBlock(current)?'cocoa':current===245?'cane':current===34?'cactus':isMushroomBlock(current)?'mushroom':this.isSaplingBlock(current)?'sapling':null;
+    if(!state.type){delete this.crops[k];continue}
    }
 
-   delete this.crops[k];
+   if(isMushroomBlock(current)||state.type==='mushroom'){
+    const supported=[1,2].includes(this.get(x,y-1,z));
+    if(!supported||(game.lighting?.daylight??1)>=.45&&hasSkyAccess(this,x,y,z)){
+     this.set(x,y,z,0,false);delete this.crops[k];
+     if(!game.creative)game.items.drop({id:current,n:1},V(x+.5,y+.5,z+.5));
+    }else this.crops[k]={...state,type:'mushroom',nextAt:game.elapsed+8};
+    continue;
+   }
+
+   if(this.isSaplingBlock(current)||state.type==='sapling'){
+    const tree=treeForSapling(current),soil=this.get(x,y-1,z);
+    const canopy=[];
+    for(let dy=2;dy<=4;dy++){
+     const radius=dy===2?2:1;
+     for(let dx=-radius;dx<=radius;dx++)for(let dz=-radius;dz<=radius;dz++){
+      if(dy===2&&Math.abs(dx)===2&&Math.abs(dz)===2)continue;
+      if(dx===0&&dz===0&&dy<4)continue;
+      canopy.push([x+dx,y+dy,z+dz]);
+     }
+    }
+    const room=y+4<128&&canopy.every(([tx,ty,tz])=>this.loaded(tx,tz)&&this.get(tx,ty,tz)===0)&&[0,1,2,3].every(dy=>this.get(x,y+dy,z)===0||dy===0&&this.get(x,y+dy,z)===current);
+    const soilOk=[1,2].includes(soil),light=(game.lighting?.daylight??1)>.35&&hasSkyAccess(this,x,y,z);
+    if(!soilOk||!light||!room){this.crops[k]={...state,nextAt:game.elapsed+12};continue}
+    const log=tree.log,leaves=tree.leaves;
+    for(let dy=0;dy<4;dy++)this.set(x,y+dy,z,log,false);
+    for(const [tx,ty,tz] of canopy)this.set(tx,ty,tz,leaves,false);
+    delete this.crops[k];continue;
+   }
+
+   if(current===245||current===34||state.type==='cane'||state.type==='cactus'){
+    const plantId=current===34||state.type==='cactus'?34:245;
+    const type=plantId===34?'cactus':'cane';
+    let baseY=y;
+    while(baseY>1&&this.get(x,baseY-1,z)===plantId)baseY--;
+    const soil=this.get(x,baseY-1,z);
+    let besideWater=false;
+    for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])if(this.get(x+dx,baseY-1,z+dz)===10)besideWater=true;
+    const obstructed=[[1,0],[-1,0],[0,1],[0,-1]].some(([dx,dz])=>this.get(x+dx,y,z+dz)!==0);
+    let height=0;while(baseY+height<128&&this.get(x,baseY+height,z)===plantId)height++;
+    const supported=type==='cactus'?soil===5&&!obstructed:[1,2,5,46].includes(soil)&&besideWater;
+    if(!supported){
+     this.set(x,y,z,0,false);delete this.crops[k];
+     if(!game.creative)game.items.drop({id:plantId,n:1},V(x+.5,y+.5,z+.5));
+     continue;
+    }
+    if(this.get(x,y+1,z)===plantId){delete this.crops[k];continue}
+    if(height<3&&this.get(x,y+1,z)===0){
+     this.set(x,y+1,z,plantId,false);delete this.crops[k];
+    }else this.crops[k]={...state,nextAt:game.elapsed+20+Math.random()*25,type};
+    continue;
+   }
+
+   if(!this.isCocoaBlock(current)&&!this.isCarrotBlock(current)&&this.get(x,y-1,z)!==46){
+    this.set(x,y,z,0);
+    if(!game.creative)game.items.drop({id:63,n:1},V(x+.5,y+.5,z+.5));
+    delete this.crops[k];continue;
+   }
+
+   let watered=false;
+   for(let dx=-4;dx<=4&&!watered;dx++)for(let dz=-4;dz<=4;dz++){
+    if(this.loaded(x+dx,z+dz)&&(this.get(x+dx,y-1,z+dz)===10||this.get(x+dx,y,z+dz)===10)){watered=true;break}
+   }
+   const cocoa=state.type==='cocoa'||this.isCocoaBlock(current);
+   const carrot=state.type==='carrot'||this.isCarrotBlock(current);
+   let canGrow=watered&&(game.lighting?.daylight??1)>.2&&hasSkyAccess(this,x,y,z)&&this.get(x,y+1,z)===0;
+   if(cocoa){
+    let attached=false;
+    for(const [dx,dz] of [[1,0],[-1,0],[0,1],[0,-1]])if([12,13,14,152,154,156].includes(this.get(x+dx,y,z+dz)))attached=true;
+    canGrow=attached&&this.get(x,y+1,z)===0;
+   }
+   const stages=cocoa?[208,209]:carrot?[204,205,206]:this.wheatStages;
+   const ripeId=cocoa?209:carrot?206:48;
+   const next=advanceWheatCrop(current,state,stages,game.elapsed,canGrow,()=>20+Math.random()*25,ripeId);
+   if(!next)continue;
+   if(next.blockId!==current)this.set(x,y,z,next.blockId,false);
+   if(next.state)this.crops[k]={...next.state,type:cocoa?'cocoa':carrot?'carrot':'wheat'};else delete this.crops[k];
   }
  }
 
@@ -3752,6 +3951,22 @@ function planSlotAdd(slots,additions,maxFor){
   if(remaining)return null;
  }
  return next;
+}
+
+function craftInventoryTransaction(inventory,recipe,maxFor){
+ const next=inventory.map(stack=>stack?{...stack}:null),remainders=[];
+ for(const [rawId,required] of Object.entries(recipe.need)){
+  const id=Number(rawId);let remaining=required;
+  for(let i=0;i<next.length&&remaining;i++){
+   const stack=next[i];if(stack?.id!==id)continue;
+   const used=Math.min(stack.n,remaining);stack.n-=used;remaining-=used;
+   if(!stack.n)next[i]=null;
+   const remainder=recipe.remainders?.[id];
+   if(remainder)remainders.push({id:remainder.id,n:used*(remainder.count||1)});
+  }
+  if(remaining)return null;
+ }
+ return planSlotAdd(next,[{id:recipe.out,n:recipe.n},...remainders],maxFor);
 }
 
 function craftGridTransaction(grid,inventory,recipe,maxFor){
@@ -4136,22 +4351,19 @@ class Crafting{
   );
  }
 
- craft(recipe,count=1){
+ craft(recipe,count=1,bench=false){
 
+  if(recipe.bench&&!bench){game.ui.toast('Для этого рецепта нужен верстак');return 0;}
   const inv=game.player.inventory;
   let crafted=0;
   const limit=Math.max(1,Math.min(99,Math.floor(count)||1));
-  while(crafted<limit&&this.can(recipe)){
-   const backup=JSON.parse(JSON.stringify(inv.slots));
-   for(const [id,n] of Object.entries(recipe.need))inv.remove(+id,n);
-   if(inv.add(recipe.out,recipe.n)){
-    inv.slots=backup;
-    break;
-   }
-   crafted++;
+  while(crafted<limit){
+   const next=craftInventoryTransaction(inv.slots,recipe,id=>game.reg.max(id));
+   if(!next)break;
+   inv.slots=next;crafted++;
   }
   if(!crafted)game.ui.toast("Недостаточно ресурсов или места");
-  else game.audio.play("place");
+  else{game.audio.play("place");game.ui.hud();}
   game.ui.inventory();
   return crafted;
  }
@@ -4343,6 +4555,8 @@ class Player{
   this.grounded=false;
 
   this.fly=false;
+
+  this.lastJumpTap=0;
 
   this.dead=false;
 
@@ -4543,6 +4757,19 @@ class Player{
   this.fallStart=this.pos.y;
 
   game.ui.resume();
+ }
+
+ jumpTap(now=performance.now()){
+
+  if(!game.creative){
+   this.lastJumpTap=0;
+   return false;
+  }
+
+  const toggle=isFlightDoubleTap(this.lastJumpTap,now);
+  this.lastJumpTap=toggle?0:now;
+  if(toggle)this.toggleFly();
+  return toggle;
  }
 
  toggleFly(){
@@ -4798,6 +5025,8 @@ class Player{
 
    this.vel.y=0;
   }
+
+  if(touchingCactus(w,this.pos,this.height))this.hurt(1);
 
   const walking=Math.hypot(
    this.vel.x,
@@ -5114,7 +5343,7 @@ class Player{
 
    let drops=block.drops||[];
 
-   if(id===15||id===16){
+   if(isLeafBlock(id)){
 
     let roll=Math.random();
     drops=[];
@@ -5124,20 +5353,22 @@ class Player{
     }
    }
 
+   if(w.isWheatBlock(id)){
+    drops=id===48
+     ?[{id:64,count:1+Math.floor(Math.random()*3),chance:1},{id:63,count:1+Math.floor(Math.random()*3),chance:1}]
+     :[{id:63,count:1,chance:id===47?1:.35}];
+   }else if(w.isCarrotBlock(id)){
+    drops=[{id:110,count:id===206?1+Math.floor(Math.random()*3):1,chance:id===206?1:.35}];
+   }else if(w.isCocoaBlock(id)){
+    drops=[{id:113,count:id===209?2+Math.floor(Math.random()*2):1,chance:id===209?1:.35}];
+   }
+
    for(const drop of drops){
 
     if(Math.random()>drop.chance)continue;
 
     game.items.drop(
      {id:drop.id,n:drop.count},
-     V(x+.5,y+.5,z+.5)
-    );
-   }
-
-   if(id===48){
-
-    game.items.drop(
-     {id:63,n:2},
      V(x+.5,y+.5,z+.5)
     );
    }
@@ -5340,6 +5571,14 @@ class Player{
 
    place=47;
 
+  }else if(id===110){
+
+   place=204;
+
+  }else if(id===113){
+
+   place=208;
+
   }else if(id===66||id===67){
 
    place=id===66?10:11;
@@ -5349,7 +5588,7 @@ class Player{
    return;
   }
 
-  if(![35,36,37,47,48].includes(hit.id)){
+  if(![35,36,37,47,48,204,205,206].includes(hit.id)){
 
    x+=hit.normal[0];
    y+=hit.normal[1];
@@ -5362,6 +5601,9 @@ class Player{
   )return;
 
   const old=w.get(x,y,z);
+
+  if(place===34&&!canPlaceCactus(w,x,y,z))return;
+  if(block.plant&&!canPlacePlant(w,place,x,y,z,hit.normal))return;
 
   if(
    old&&
@@ -5590,10 +5832,10 @@ class AudioManager{
    ВЫПАДАЮЩИЕ ПРЕДМЕТЫ
    ========================================================== */
 
-function itemGeometry(id,size=1){
+function itemGeometry(id,size=1,forceIconPlane=false){
 
  const blockInfo=game.reg.get(id);
- const flatItem=!!blockInfo.item||!!blockInfo.plant||!!blockInfo.flat||id===32;
+ const flatItem=forceIconPlane||!!blockInfo.item||!!blockInfo.plant||!!blockInfo.flat||id===32;
  const geometry=flatItem
   ?new THREE.PlaneGeometry(size*.88,size*.88)
   :new THREE.BoxGeometry(size,size,size);
@@ -7050,6 +7292,10 @@ class Weather{
    СОХРАНЕНИЯ INDEXEDDB
    ========================================================== */
 
+function isValidSavedBlockId(id,blocks){
+ return Number.isInteger(id)&&id>=0&&!!blocks?.[id]&&blocks[id].id===id&&!blocks[id].item;
+}
+
 class SaveManager{
 
  constructor(){
@@ -7283,9 +7529,7 @@ class SaveManager{
      !Number.isInteger(+index)||
      +index<0||
      +index>=32768||
-     !Number.isInteger(id)||
-     id<0||
-     (id>49&&id!==104)
+     !isValidSavedBlockId(id,game.reg.blocks)
     ){
 
      throw new Error(
@@ -7456,6 +7700,8 @@ class Controls{
    if(e.repeat)return;
 
    const player=game.player;
+
+   if(actionKey('jump',e.code))player.jumpTap();
 
    if(/^Digit[1-9]$/.test(e.code)){
 
@@ -7876,6 +8122,8 @@ class Controls{
   });
 
   this.touchButton("jumpBtn",()=>{
+
+   game.player.jumpTap();
 
    this.keys.Space=true;
 
@@ -9436,10 +9684,9 @@ class UIManager{
      <span class="small">${need}</span>
     `;
 
-    button.disabled=
-     !game.crafting.can(recipe);
-
-    button.disabled=true;
+    button.disabled=!game.crafting.can(recipe);
+    button.title=`Создать ${game.reg.get(recipe.out).name}${recipe.bench?' · верстак':''}; Shift+клик — максимум`;
+    button.onclick=event=>game.crafting.craft(recipe,event.shiftKey?99:1,context==='bench');
 
     const card=document.createElement("div");
     card.className="recipeCard";
@@ -10152,7 +10399,7 @@ class Game{
 
   this.heldMesh=new THREE.Mesh(
 
-   itemGeometry(id,.25),
+   itemGeometry(id,.25,true),
 
    this.handMaterial
   );
@@ -14164,6 +14411,11 @@ class StructureManager{
             if(previous!==id){
 
                 chunk.data[index]=id;
+
+                const cropKey=coordinateKey(x,y,z);
+                if(this.world.isCropBlock?.(previous))delete this.world.crops[cropKey];
+                const cropState=initialCropState(id,game.elapsed);
+                if(cropState)this.world.crops[cropKey]=cropState;
 
                 columns.add(
                     (x&15)+((z&15)<<4)
