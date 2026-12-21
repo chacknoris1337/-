@@ -3733,6 +3733,54 @@ class World{
    ИНВЕНТАРЬ
    ========================================================== */
 
+function planSlotAdd(slots,additions,maxFor){
+ const next=slots.map(stack=>stack?{...stack}:null);
+ for(const addition of additions){
+  let remaining=addition.n;
+  const max=maxFor(addition.id);
+  for(const stack of next){
+   if(stack?.id!==addition.id||stack.n>=max)continue;
+   const amount=Math.min(remaining,max-stack.n);
+   stack.n+=amount;remaining-=amount;
+   if(!remaining)break;
+  }
+  for(let i=0;i<next.length&&remaining;i++){
+   if(next[i])continue;
+   const amount=Math.min(remaining,max);
+   next[i]={...addition,n:amount};remaining-=amount;
+  }
+  if(remaining)return null;
+ }
+ return next;
+}
+
+function craftGridTransaction(grid,inventory,recipe,maxFor){
+ const nextGrid=grid.map(stack=>stack?{...stack}:null),overflow=[];
+ for(const [rawId,required] of Object.entries(recipe.need)){
+  const id=Number(rawId);let remaining=required;
+  for(let i=0;i<nextGrid.length&&remaining;i++){
+   const stack=nextGrid[i];if(stack?.id!==id)continue;
+   const used=Math.min(stack.n,remaining);stack.n-=used;remaining-=used;
+   const remainder=recipe.remainders?.[id];
+   if(remainder){
+    let left=used*(remainder.count||1);
+    const max=maxFor(remainder.id);
+    if(!stack.n){
+     const amount=Math.min(left,max);nextGrid[i]={id:remainder.id,n:amount};left-=amount;
+    }else if(stack.id===remainder.id&&stack.n<max){
+     const amount=Math.min(left,max-stack.n);stack.n+=amount;left-=amount;
+    }
+    while(left){const amount=Math.min(left,max);overflow.push({id:remainder.id,n:amount});left-=amount}
+   }else if(!stack.n){
+    nextGrid[i]=null;
+   }
+  }
+  if(remaining)return null;
+ }
+ const nextInventory=planSlotAdd(inventory,[{id:recipe.out,n:recipe.n},...overflow],maxFor);
+ return nextInventory?{grid:nextGrid,inventory:nextInventory}:null;
+}
+
 class Inventory{
 
  constructor(data){
@@ -3928,10 +3976,10 @@ class Crafting{
 
   this.recipes=[];
 
-  const add=(out,n,need,bench=false,pattern=null)=>{
+  const add=(out,n,need,bench=false,pattern=null,remainders={})=>{
 
    this.recipes.push({
-    out,n,need,bench,pattern
+    out,n,need,bench,pattern,remainders
    });
   };
 
@@ -4069,18 +4117,11 @@ class Crafting{
  craftGrid(slots,bench){
   const recipe=this.matchGrid(slots,bench);
   if(!recipe)return false;
-  if(!game.items.canAccept({id:recipe.out,n:recipe.n})){
-   game.ui.toast('Недостаточно места в инвентаре');return false;
-  }
-  for(const [id,amount] of Object.entries(recipe.need)){
-   let remaining=amount;
-   for(let i=0;i<slots.length&&remaining;i++){
-    const stack=slots[i];if(!stack||stack.id!==Number(id))continue;
-    const used=Math.min(stack.n,remaining);stack.n-=used;remaining-=used;
-    if(stack.n<=0)slots[i]=null;
-   }
-  }
-  game.player.inventory.add(recipe.out,recipe.n);
+  const inv=game.player.inventory;
+  const transaction=craftGridTransaction(slots,inv.slots,recipe,id=>game.reg.max(id));
+  if(!transaction){game.ui.toast('Недостаточно места в инвентаре');return false;}
+  for(let i=0;i<slots.length;i++)slots[i]=transaction.grid[i];
+  inv.slots=transaction.inventory;
   game.audio.play('place');game.ui.hud();game.ui.inventory();return true;
  }
 
@@ -5665,7 +5706,7 @@ class ItemManager{
 
  removeShared(id){const index=this.items.findIndex(item=>item.id===id);if(index>=0)this.remove(index)}
 
- canAccept(stack){let remaining=stack.n;const inv=game.player.inventory.slots,max=game.reg.max(stack.id);for(const slot of inv)if(slot?.id===stack.id&&slot.n<max)remaining-=Math.min(remaining,max-slot.n);for(const slot of inv)if(!slot&&remaining>0)remaining-=Math.min(remaining,max);return remaining<=0}
+ canAccept(stack){return !!planSlotAdd(game.player.inventory.slots,[stack],id=>game.reg.max(id))}
 
  remove(i,notifyDespawn=false){
 
