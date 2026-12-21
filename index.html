@@ -1369,6 +1369,28 @@ class TextureGenerator{
   this.texture.colorSpace=THREE.SRGBColorSpace;
 
   this.texture.needsUpdate=true;
+
+  // Replace matching generated atlas tiles with the supplied pixel textures.
+  const overrides=[
+   ['wool_colored_white.png',33],
+   ['stonebrick.png',20],['stonebrick_mossy.png',41],
+   ['tnt_bottom.png',45],['torch_on.png',32]
+  ];
+  for(const [file,id] of overrides){
+   const tileIndex=this.tiles[id]?.[0];
+   if(tileIndex===undefined)continue;
+   const image=new Image();
+   image.onload=()=>{
+    const x=tileIndex%32*16,y=F(tileIndex/32)*16;
+    this.ctx.clearRect(x,y,16,16);
+    this.ctx.drawImage(image,x,y,16,16);
+    this.texture.needsUpdate=true;
+    const icon=document.createElement('canvas');icon.width=16;icon.height=16;
+    icon.getContext('2d').drawImage(image,0,0,16,16);
+    this.icons[id]=icon.toDataURL();
+   };
+   image.src='/textures/incoming/'+file;
+  }
  }
 
  draw(b,face){

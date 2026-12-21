@@ -267,6 +267,13 @@ const server = http.createServer((req, res) => {
     });
     return;
   }
+  if(req.method==='GET'&&url.pathname.startsWith('/textures/incoming/')){
+    const file=path.basename(url.pathname.slice('/textures/incoming/'.length));
+    if(!/^[a-z0-9_]+\\.png$/i.test(file)){res.writeHead(404);return res.end('Not found')}
+    const asset=path.join(__dirname,'textures','incoming',file);
+    if(!fs.existsSync(asset)){res.writeHead(404);return res.end('Not found')}
+    res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'public, max-age=86400'});return fs.createReadStream(asset).pipe(res);
+  }
   if (req.method !== 'GET' || !['/','/index.html'].includes(url.pathname)) { res.writeHead(404); return res.end('Not found'); }
   res.writeHead(200, { 'Content-Type':'text/html; charset=utf-8', 'Cache-Control':'no-cache' });
   fs.createReadStream(path.join(__dirname, 'index.html')).pipe(res);
