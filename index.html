@@ -936,6 +936,11 @@ const escapeText=value=>String(value).replace(
 let game;
 
 const SEA=42;
+const DEFAULT_KEYBINDS={forward:'KeyW',backward:'KeyS',left:'KeyA',right:'KeyD',jump:'Space',sprint:'ControlLeft',crouch:'ShiftLeft',inventory:'KeyE',drop:'KeyQ',fly:'KeyF',pause:'Escape'};
+function boundKey(action){return game?.settings?.keybinds?.[action]||DEFAULT_KEYBINDS[action]}
+function keyDown(keys,action){return !!keys[boundKey(action)]}
+function actionKey(action,code){return code===boundKey(action)}
+function keyLabel(code){return ({Space:'Пробел',ShiftLeft:'Левый Shift',ShiftRight:'Правый Shift',ControlLeft:'Левый Ctrl',ControlRight:'Правый Ctrl',Escape:'Esc',Tab:'Tab'})[code]||String(code||'').replace(/^Key/,'').replace(/^Digit/,'')}
 
 function seedHash(text){
  let h=2166136261;
@@ -4187,8 +4192,7 @@ class Player{
    0,this.swing-dt*5
   );
 
-  const crouch=
-   keys.ShiftLeft||keys.ShiftRight;
+  const crouch=keyDown(keys,'crouch');
 
   if(crouch&&!this.fly){
 
@@ -4225,13 +4229,13 @@ class Player{
    head===10?"block":"none";
 
   let forward=
-   (keys.KeyW?1:0)-
-   (keys.KeyS?1:0)-
+   (keyDown(keys,'forward')?1:0)-
+   (keyDown(keys,'backward')?1:0)-
    controls.joyY;
 
   let side=
-   (keys.KeyD?1:0)-
-   (keys.KeyA?1:0)+
+   (keyDown(keys,'right')?1:0)-
+   (keyDown(keys,'left')?1:0)+
    controls.joyX;
 
   const length=Math.max(
@@ -4244,8 +4248,7 @@ class Player{
 
   const sprint=
    (
-    keys.ControlLeft||
-    keys.ControlRight||
+    keyDown(keys,'sprint')||
     controls.sprint
    )&&this.hunger>3;
 
@@ -4280,7 +4283,7 @@ class Player{
   if(this.fly){
 
    this.vel.y=(
-    (keys.Space?1:0)-
+    (keyDown(keys,'jump')?1:0)-
     (crouch?1:0)
    )*speed;
 
@@ -4289,7 +4292,7 @@ class Player{
   }else if(fluid===44){
 
    this.vel.y=
-    keys.Space||forward>0?3:
+    keyDown(keys,'jump')||forward>0?3:
     crouch?-2:0;
 
    this.fallStart=this.pos.y;
@@ -4297,7 +4300,7 @@ class Player{
   }else if(water){
 
    const target=
-    keys.Space?4:
+    keyDown(keys,'jump')?4:
     crouch?-3:-.7;
 
    this.vel.y+=(
@@ -4308,7 +4311,7 @@ class Player{
 
   }else{
 
-   if(keys.Space&&this.grounded){
+   if(keyDown(keys,'jump')&&this.grounded){
 
     this.vel.y=8.4;
 
@@ -4819,7 +4822,7 @@ class Player{
 
   const k=posKey(x,y,z);
 
-  if(!game.controls.keys.ShiftLeft){
+  if(!keyDown(game.controls.keys,'crouch')){
 
    if(hit.id===29){
 
@@ -7026,10 +7029,7 @@ class Controls{
 
    if(
     game.state==="inventory"&&
-    (
-     e.code==="KeyE"||
-     e.code==="Escape"
-    )&&!e.repeat
+    (actionKey('inventory',e.code)||actionKey('pause',e.code))&&!e.repeat
    ){
 
     game.ui.resume();
@@ -7042,13 +7042,8 @@ class Controls{
    this.keys[e.code]=true;
 
    if(
-    [
-     "Space",
-     "ControlLeft",
-     "ControlRight",
-     "F3",
-     "Tab"
-    ].includes(e.code)
+    actionKey('jump',e.code)||actionKey('sprint',e.code)||actionKey('crouch',e.code)||
+    ['F3','Tab'].includes(e.code)
    ){
 
     e.preventDefault();
@@ -7066,22 +7061,22 @@ class Controls{
     game.ui.hud();
    }
 
-   if(e.code==="KeyE"){
+   if(actionKey('inventory',e.code)){
 
     game.ui.openInventory();
    }
 
-   if(e.code==="KeyQ"){
+   if(actionKey('drop',e.code)){
 
     player.dropSelected();
    }
 
-   if(e.code==="KeyF"){
+   if(actionKey('fly',e.code)){
 
     player.toggleFly();
    }
 
-   if(e.code==="Escape"){
+   if(actionKey('pause',e.code)){
 
     game.ui.pause();
    }
@@ -8000,20 +7995,20 @@ class UIManager{
 
   ]:[
 
-   ["W A S D","Передвижение"],
+   [keyLabel(boundKey('forward'))+' / '+keyLabel(boundKey('backward'))+' / '+keyLabel(boundKey('left'))+' / '+keyLabel(boundKey('right')),'Передвижение'],
    ["Мышь","Обзор"],
-   ["Space","Прыжок"],
-   ["Shift","Приседание"],
-   ["Ctrl","Бег"],
+   [keyLabel(boundKey('jump')),"Прыжок"],
+   [keyLabel(boundKey('crouch')),"Приседание"],
+   [keyLabel(boundKey('sprint')),"Бег"],
    ["ЛКМ","Добыча или атака"],
    ["ПКМ","Установка или действие"],
    ["СКМ","Выбор блока"],
    ["1–9","Предметы"],
-   ["E","Инвентарь"],
-   ["Q","Бросить предмет"],
-   ["F","Творческий полёт"],
+   [keyLabel(boundKey('inventory')),"Инвентарь"],
+   [keyLabel(boundKey('drop')),"Бросить предмет"],
+   [keyLabel(boundKey('fly')),"Творческий полёт"],
    ["F3","Статистика"],
-   ["Esc","Пауза"]
+   [keyLabel(boundKey('pause')),"Пауза"]
 
   ];
 
@@ -8149,6 +8144,14 @@ class UIManager{
 
    ${check("bob","Покачивание камеры")}
 
+   <h3>Клавиши управления</h3>
+   <div class="small">Нажми кнопку действия, затем клавишу для назначения.</div>
+   ${[
+    ['forward','Вперёд'],['backward','Назад'],['left','Влево'],['right','Вправо'],
+    ['jump','Прыжок'],['sprint','Бег'],['crouch','Присесть'],['inventory','Инвентарь'],
+    ['drop','Выбросить предмет'],['fly','Полёт'],['pause','Пауза']
+   ].map(([action,label])=>`<label class="row"><span>${label}</span><button type="button" id="bind_${action}">${keyLabel(s.keybinds[action])}</button></label>`).join('')}
+
    <button id="fullscreen">
     Полноэкранный режим
    </button>
@@ -8183,6 +8186,25 @@ class UIManager{
    };
   }
 
+  let waitingForKey=null;
+  const bindActions=['forward','backward','left','right','jump','sprint','crouch','inventory','drop','fly','pause'];
+  for(const action of bindActions){
+   const button=$('bind_'+action);
+   button.onclick=()=>{waitingForKey=action;button.textContent='Нажмите клавишу…'};
+  }
+  const captureKeybind=e=>{
+   if(!waitingForKey)return;
+   e.preventDefault();e.stopImmediatePropagation();
+   const button=$('bind_'+waitingForKey);
+   if(/^Digit[1-9]$/.test(e.code)||['F3','Tab'].includes(e.code)){
+    this.toast('Эта клавиша зарезервирована');button.textContent=keyLabel(s.keybinds[waitingForKey]);waitingForKey=null;return;
+   }
+   const duplicate=Object.entries(s.keybinds).find(([action,code])=>action!==waitingForKey&&code===e.code);
+   if(duplicate){this.toast('Эта клавиша уже назначена');button.textContent=keyLabel(s.keybinds[waitingForKey]);waitingForKey=null;return}
+   s.keybinds[waitingForKey]=e.code;button.textContent=keyLabel(e.code);waitingForKey=null;
+  };
+  document.addEventListener('keydown',captureKeybind,true);
+
   this.bind("fullscreen",async()=>{
 
    try{
@@ -8207,6 +8229,7 @@ class UIManager{
 
   this.bind("apply",()=>{
 
+   document.removeEventListener('keydown',captureKeybind,true);
    const previous=s.quality;
 
    for(const id of ranges){
@@ -9301,6 +9324,14 @@ class Game{
 
   }catch(error){}
 
+  this.settings.keybinds={...DEFAULT_KEYBINDS,...(this.settings.keybinds&&typeof this.settings.keybinds==='object'?this.settings.keybinds:{})};
+  const usedKeys=new Set();
+  for(const [action,fallback] of Object.entries(DEFAULT_KEYBINDS)){
+   const code=this.settings.keybinds[action];
+   if(typeof code!=='string'||!/^[A-Za-z][A-Za-z0-9]+$/.test(code)||usedKeys.has(code))this.settings.keybinds[action]=fallback;
+   usedKeys.add(this.settings.keybinds[action]);
+  }
+
   this.preview=true;
 
   this.state="menu";
@@ -9989,9 +10020,9 @@ class Game{
         Проведите пальцем для обзора.<br>
         ⛏ — добыча · ＋ — строительство.<br>
         ▦ — инвентарь · Ⅱ — пауза.`
-      :`WASD — движение · Мышь — обзор.<br>
+      :`${keyLabel(boundKey('forward'))}/${keyLabel(boundKey('left'))}/${keyLabel(boundKey('backward'))}/${keyLabel(boundKey('right'))} — движение · Мышь — обзор.<br>
         ЛКМ — добыча · ПКМ — строительство.<br>
-        E — инвентарь · Esc — пауза.`}
+        ${keyLabel(boundKey('inventory'))} — инвентарь · ${keyLabel(boundKey('pause'))} — пауза.`}
 
     </p>
 
