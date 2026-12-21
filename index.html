@@ -1494,6 +1494,31 @@ class BlockRegistry{
    const id=105+index,entry=TEXTURE_PACK_BLOCKS[index],plant=entry.kind==='plant',glass=entry.kind==='glass',flat=entry.kind==='flat';
    this.blocks[id]={id,name:entry.name,color:glass?'#b9ddec':'#9b947d',hardness:1.2,preferred:'pick',drop:id,plant,flat,solid:!plant&&!flat,transparent:plant||glass||flat,textureFaces:entry.faces.map((file,face)=>[file,id,face])};
   }
+
+  // Keep stable numeric IDs while giving every legacy and texture-pack block
+  // one predictable place for gameplay metadata as mechanics are migrated.
+  for(const block of this.blocks){
+   if(!block)continue;
+   const id=block.id,item=!!block.item;
+   const category=item?'material':block.liquid?'liquid':block.plant?'nature':id>=29&&id<=45?'functional':id>=105?'decoration':id>=21&&id<=28?'resource':id>=12&&id<=20?'wood':'terrain';
+   block.internalName=`${item?'item':'block'}_${id}`;
+   block.category=category;
+   block.blastResistance=Number.isFinite(block.hardness)?Math.max(0,block.hardness*3):3600000;
+   block.minToolTier=({22:2,23:3,24:3,38:4})[id]||0;
+   block.drops=block.drop? [{id:block.drop,count:1,chance:1}]:[];
+   block.collisionShape=block.liquid||block.plant||block.flat?'none':'cube';
+   block.lightLevel=({32:14,42:13})[id]||0;
+   block.lightOpacity=block.transparent?0:15;
+   block.sounds={place:'stone',break:'stone',step:'stone'};
+   block.flammability=block.preferred==='axe'?5:0;
+   block.gravity=[5,6].includes(id);
+   block.pistonMovable=id!==39&&!block.liquid;
+   block.placement='face';
+   block.state={};
+   block.maxStack=item?(block.tool||block.armor!==undefined?1:64):64;
+   block.survival=id!==0&&!item;
+   block.creative=id!==0;
+  }
  }
 
  get(id){
