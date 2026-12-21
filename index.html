@@ -247,6 +247,12 @@ h2{
  grid-template-columns:repeat(9,var(--slot));
  gap:3px;
 }
+.craftingRow{display:flex;align-items:center;gap:8px;margin:6px 0 10px}
+.craftGrid{display:grid;grid-template-columns:repeat(var(--craft-columns),var(--slot));gap:3px}
+.craftResult{flex:none;padding:2px!important}
+.craftResult:disabled{opacity:.55;cursor:default}
+.craftResult img{width:78%;height:78%;image-rendering:pixelated}
+.craftResult b{font-size:9px;max-width:44px;overflow:hidden}
 #bar{
  pointer-events:auto;
  touch-action:none;
@@ -3726,6 +3732,35 @@ class Crafting{
    14:3,
    50:1
   };
+ }
+
+ matchGrid(slots,bench){
+  const counts={};
+  for(const stack of slots)if(stack)counts[stack.id]=(counts[stack.id]||0)+stack.n;
+  const keys=Object.keys(counts);
+  return this.recipes.find(recipe=>
+   (!recipe.bench||bench)&&
+   Object.keys(recipe.need).length===keys.length&&
+   Object.entries(recipe.need).every(([id,n])=>counts[id]===n)
+  )||null;
+ }
+
+ craftGrid(slots,bench){
+  const recipe=this.matchGrid(slots,bench);
+  if(!recipe)return false;
+  if(!game.items.canAccept({id:recipe.out,n:recipe.n})){
+   game.ui.toast('Недостаточно места в инвентаре');return false;
+  }
+  for(const [id,amount] of Object.entries(recipe.need)){
+   let remaining=amount;
+   for(let i=0;i<slots.length&&remaining;i++){
+    const stack=slots[i];if(!stack||stack.id!==Number(id))continue;
+    const used=Math.min(stack.n,remaining);stack.n-=used;remaining-=used;
+    if(stack.n<=0)slots[i]=null;
+   }
+  }
+  game.player.inventory.add(recipe.out,recipe.n);
+  game.audio.play('place');game.ui.hud();game.ui.inventory();return true;
  }
 
  can(recipe){
@@ -7628,6 +7663,8 @@ class UIManager{
 
   this.recipeSearch="";
 
+  this.craftSlots=Array(9).fill(null);
+
   this.split=false;
 
   this.quick=false;
@@ -7752,6 +7789,10 @@ class UIManager{
       Управление
      </button>
 
+     <button id="menuAchievements">
+      🏆 Достижения
+     </button>
+
     </div>
 
     <p class="small">
@@ -7771,6 +7812,8 @@ class UIManager{
   this.bind("settings",()=>this.settings(false));
 
   this.bind("controls",()=>this.help());
+
+  this.bind("menuAchievements",()=>document.getElementById('vcAchievementToggle')?.click());
  }
 
  create(){
@@ -8353,6 +8396,7 @@ class UIManager{
   if(!game.player||game.player.dead)return;
 
   this.returnCursor();
+  this.returnCraftItems();
 
   game.controls.clear();
 
@@ -8581,6 +8625,7 @@ class UIManager{
 
   this.release("inventory");
 
+  if(this.context!==context)this.returnCraftItems();
   this.context=context;
 
   this.storageKey=storageKey;
@@ -8592,6 +8637,16 @@ class UIManager{
   this.quick=false;
 
   this.inventory();
+ }
+
+ returnCraftItems(){
+  if(!game.player)return;
+  for(let i=0;i<this.craftSlots.length;i++){
+   const stack=this.craftSlots[i];if(!stack)continue;
+   const left=game.player.inventory.add(stack.id,stack.n,stack.dur);
+   if(left)game.items.drop({...stack,n:left},game.player.eye());
+   this.craftSlots[i]=null;
+  }
  }
 
  returnCursor(){
@@ -8628,6 +8683,9 @@ class UIManager{
   const inv=game.player.inventory;
 
   const context=this.context;
+  const craftSize=context==='bench'?3:(context==='inventory'?2:0);
+  const craftCount=craftSize*craftSize;
+  const gridRecipe=craftSize?game.crafting.matchGrid(this.craftSlots.slice(0,craftCount),context==='bench'):null;
 
   this.storage=null;
 
@@ -8707,6 +8765,13 @@ class UIManager{
     <div>
 
      ${external}
+
+     ${craftSize?`<div class="label">Крафт · ${craftSize} × ${craftSize}</div>
+      <div class="craftingRow"><div id="craftGrid" class="craftGrid" style="--craft-columns:${craftSize}"></div>
+       <span>→</span><button type="button" id="craftResult" class="slot craftResult" title="${gridRecipe?escapeText(game.reg.get(gridRecipe.out).name):'Результат'}" ${gridRecipe?"":"disabled"}>
+        ${gridRecipe&&game.tex.icons[gridRecipe.out]?`<img src="${game.tex.icons[gridRecipe.out]}">`:'?'}
+       </button>
+      </div><p class="small">Разложи ингредиенты по ячейкам, затем нажми на результат.</p>`:''}
 
      <div class="label">
       Экипировка
@@ -8842,6 +8907,11 @@ class UIManager{
     element.appendChild(elementSlot);
    }
   };
+
+  if(craftSize){
+   grid($('craftGrid'),this.craftSlots,0,craftCount,'craft');
+   $('craftResult').onclick=()=>game.crafting.craftGrid(this.craftSlots,context==='bench');
+  }
 
   grid(
    $("mainSlots"),
@@ -9009,20 +9079,12 @@ class UIManager{
     button.disabled=
      !game.crafting.can(recipe);
 
-    button.onclick=()=>{
-
-     game.crafting.craft(recipe);
-    };
+    button.disabled=true;
 
     const card=document.createElement("div");
     card.className="recipeCard";
     card.dataset.search=(game.reg.get(recipe.out).name+" "+need).toLocaleLowerCase();
     card.appendChild(button);
-    const bulk=document.createElement("button");
-    bulk.textContent="Создать максимум";
-    bulk.disabled=!game.crafting.can(recipe);
-    bulk.onclick=()=>game.crafting.craft(recipe,99);
-    card.appendChild(bulk);
     $("book").appendChild(card);
    }
   }
