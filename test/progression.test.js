@@ -62,3 +62,62 @@ test('iron and gold ore drops feed their existing furnace recipes',()=>{
  assert.ok(items.has(75),'stone-tier pick is reachable before iron ore');
  assert.ok(items.has(85),'iron-tier pick is reachable after iron smelting');
 });
+
+test('finite survival chain crafts pickaxes from wood through crystal with real quantities',()=>{
+ const items=new Map();
+ const durability=new Map();
+ const add=(id,n=1)=>items.set(id,(items.get(id)||0)+n);
+ const count=id=>items.get(id)||0;
+ const consume=(id,n)=>{assert.ok(count(id)>=n,`need ${n} of item ${id}`);items.set(id,count(id)-n)};
+ for(let i=0;i<16;i++)add(12); // naturally harvestable oak logs
+
+ function craft(out){
+  const recipe=crafting.recipes.find(candidate=>candidate.out===out&&(!candidate.bench||count(29)>0)&&Object.entries(candidate.need).every(([id,n])=>count(Number(id))>=n));
+  assert.ok(recipe,`recipe for ${out} should be craftable from the current inventory`);
+  for(const [id,n] of Object.entries(recipe.need))consume(Number(id),n);
+  add(recipe.out,recipe.n);
+  if(registry.get(out).durability)durability.set(out,registry.get(out).durability);
+ }
+ function mine(blockId){
+  const block=registry.get(blockId),tier=block.minToolTier||0;
+  const pickIds=[70,75,80,85,90,95].filter(id=>count(id)>0&&registry.get(id).tier>=tier);
+  assert.ok(tier===0||pickIds.length,`need a pick with tier ${tier} for block ${blockId}`);
+  if(pickIds.length){
+   const toolId=pickIds.sort((a,b)=>registry.get(b).tier-registry.get(a).tier)[0];
+   let remaining=durability.get(toolId)??registry.get(toolId).durability;
+   remaining--;durability.set(toolId,remaining);
+   if(remaining<=0){consume(toolId,1);durability.delete(toolId)}
+  }
+  assert.ok(block.drop,`block ${blockId} should yield a progression resource`);
+  add(block.drop,1);
+ }
+ function smelt(ore,countToSmelt){
+  const output=crafting.smelt[ore];
+  assert.ok(output,`ore ${ore} must have a smelting result`);
+  assert.ok(count(30)>0,'a crafted furnace is required');
+  consume(ore,countToSmelt);
+  consume(51,Math.ceil(countToSmelt/8));
+  add(output,countToSmelt);
+ }
+
+ for(let i=0;i<16;i++)craft(17);
+ craft(29);
+ for(let i=0;i<3;i++)craft(50);
+ craft(70);
+ for(let i=0;i<11;i++)mine(3);
+ craft(75);
+ craft(30);
+ for(let i=0;i<3;i++)mine(21);
+ for(let i=0;i<3;i++)mine(25);
+ smelt(25,3);craft(80);
+ for(let i=0;i<3;i++)mine(22);
+ smelt(22,3);craft(85);
+ for(let i=0;i<3;i++)mine(23);
+ smelt(23,3);craft(90);
+ for(let i=0;i<3;i++)mine(24);
+ craft(95);
+ assert.deepEqual([70,75,80,85,90,95].map(count),[1,1,1,1,1,1]);
+ assert.equal(count(51),0,'fuel is actually consumed');
+ assert.equal(count(22),0,'raw iron ore is smelted rather than skipped');
+ assert.equal(count(23),0,'raw gold ore is smelted rather than skipped');
+});
