@@ -3975,6 +3975,8 @@ class Player{
 
   this.swing=0;
 
+  this.mineSwingCooldown=0;
+
   this.bob=0;
 
   this.attackCooldown=0;
@@ -4191,6 +4193,7 @@ class Player{
   this.swing=Math.max(
    0,this.swing-dt*5
   );
+  this.mineSwingCooldown=Math.max(0,this.mineSwingCooldown-dt);
 
   const crouch=keyDown(keys,'crouch');
 
@@ -4602,8 +4605,10 @@ class Player{
        :dt*speed/
         Math.max(.08,block.hardness);
 
-     this.swing=.5+
-      Math.sin(game.elapsed*23)*.4;
+     if(this.mineSwingCooldown<=0){
+      this.swing=.5;
+      this.mineSwingCooldown=.24;
+     }
 
      game.showCracks(
       hit,
@@ -10289,20 +10294,20 @@ class Game{
 
   this.handGroup.position.set(
 
-   horizontal-swing*.17,
+   horizontal-swing*.055,
 
-   -.285+bob*.7+swing*.065,
+   -.285+bob*.7+swing*.018,
 
-   -.6-swing*.15
+   -.6-swing*.035
   );
 
   this.handGroup.rotation.set(
 
-   -.32-swing*.65,
+   -.32-swing*.2,
 
-   -.32-swing*.7,
+   -.32-swing*.22,
 
-   -.17+swing*.4
+   -.17+swing*.12
   );
  }
 
