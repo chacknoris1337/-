@@ -1076,12 +1076,13 @@ const TEXTURE_TINTS={
  'fern.png':'#6e9e43','double_plant_fern_bottom.png':'#6e9e43','double_plant_fern_top.png':'#6e9e43',
  'double_plant_grass_bottom.png':'#74a844','double_plant_grass_top.png':'#74a844','reeds.png':'#80a948',
  'deadbush.png':'#89754b','vine.png':'#4d7938',
- 'leaves_oak.png':'#5b963f','leaves_oak_opaque.png':'#5b963f',
- 'leaves_spruce.png':'#3e7955','leaves_spruce_opaque.png':'#3e7955',
- 'leaves_acacia.png':'#91a844','leaves_acacia_opaque.png':'#91a844',
- 'leaves_big_oak.png':'#4d7b37','leaves_big_oak_opaque.png':'#4d7b37',
- 'leaves_birch.png':'#77a94b','leaves_birch_opaque.png':'#77a94b',
- 'leaves_jungle.png':'#43873b','leaves_jungle_opaque.png':'#43873b',
+ 'leaves_oak.png':'#69a84a','leaves_oak_opaque.png':'#69a84a',
+ 'leaves_spruce.png':'#548665','leaves_spruce_opaque.png':'#548665',
+ 'leaves_acacia.png':'#a1bd55','leaves_acacia_opaque.png':'#a1bd55',
+ 'leaves_big_oak.png':'#609343','leaves_big_oak_opaque.png':'#609343',
+ 'leaves_birch.png':'#88b953','leaves_birch_opaque.png':'#88b953',
+ 'leaves_jungle.png':'#559e48','leaves_jungle_opaque.png':'#559e48',
+ 'cactus_side.png':'#4c9d39','cactus_top.png':'#4c9d39','cactus_bottom.png':'#4c9d39',
  'sapling_oak.png':'#6b9a45','sapling_spruce.png':'#46764d','sapling_birch.png':'#79a94e',
  'sapling_jungle.png':'#4b8c3f','sapling_acacia.png':'#9aac45','sapling_roofed_oak.png':'#4d7b37'
 };
@@ -1624,11 +1625,13 @@ class TextureGenerator{
     this.ctx.drawImage(image,x,y,16,16);
     const tint=TEXTURE_TINTS[file];
     if(tint){
-     const data=this.ctx.getImageData(x,y,16,16),rgb=tint.slice(1).match(/../g).map(value=>parseInt(value,16));
-     for(let i=0;i<data.data.length;i+=4){
-      const luminance=(data.data[i]*.299+data.data[i+1]*.587+data.data[i+2]*.114)/255;
-      data.data[i]=rgb[0]*luminance;data.data[i+1]=rgb[1]*luminance;data.data[i+2]=rgb[2]*luminance;
-     }
+      const data=this.ctx.getImageData(x,y,16,16),rgb=tint.slice(1).match(/../g).map(value=>parseInt(value,16));
+      const foliage=/^(leaves_|cactus_)/.test(file);
+      for(let i=0;i<data.data.length;i+=4){
+       let luminance=(data.data[i]*.299+data.data[i+1]*.587+data.data[i+2]*.114)/255;
+       if(foliage)luminance=.32+.68*luminance;
+       data.data[i]=rgb[0]*luminance;data.data[i+1]=rgb[1]*luminance;data.data[i+2]=rgb[2]*luminance;
+      }
      this.ctx.putImageData(data,x,y);
     }
     if(face===0){
