@@ -10292,23 +10292,13 @@ class Game{
   const horizontal=
    this.camera.aspect<1?.22:.36;
 
-  this.handGroup.position.set(
-
-   horizontal-swing*.055,
-
-   -.285+bob*.7+swing*.018,
-
-   -.6-swing*.035
-  );
-
-  this.handGroup.rotation.set(
-
-   -.32-swing*.2,
-
-   -.32-swing*.22,
-
-   -.17+swing*.12
-  );
+  // Keep the arm anchored in the viewport; only the held item and a tiny
+  // wrist roll animate, so mining never thrusts the whole arm toward camera.
+  this.handGroup.position.set(horizontal,-.285+bob*.7,-.6);
+  this.handGroup.rotation.set(-.32,-.32,-.17+swing*.025);
+  if(this.heldMesh){
+   this.heldMesh.rotation.set(.25-swing*.38,.52+swing*.12,.08+swing*.16);
+  }
  }
 
  frame(now){
