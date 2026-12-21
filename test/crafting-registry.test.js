@@ -13,11 +13,11 @@ const registry=new Function('F',`${html.slice(regStart,regEnd)};return new Block
 const game={reg:registry};
 const crafting=new Function('game',`${html.slice(craftStart,craftEnd)};return new Crafting();`)(game);
 
-function slotsFor(recipe){
- const slots=Array(9).fill(null);
+function slotsFor(recipe,size=3){
+ const slots=Array(size*size).fill(null);
  if(recipe.pattern){
   recipe.pattern.forEach((row,y)=>row.forEach((id,x)=>{
-   if(id!==null&&id!==undefined)slots[y*3+x]={id,n:1};
+   if(id!==null&&id!==undefined)slots[y*size+x]={id,n:1};
   }));
  }else{
   let index=0;
@@ -31,7 +31,7 @@ test('all registered crafting recipes match their declared ingredient counts and
  for(const recipe of crafting.recipes){
   for(const id of Object.keys(recipe.need))assert.ok(registry.blocks[Number(id)],`recipe input ${id} must be registered`);
   assert.ok(registry.blocks[recipe.out],`recipe output ${recipe.out} must be registered`);
-  const result=crafting.matchGrid(slotsFor(recipe),true);
+  const result=crafting.matchGrid(slotsFor(recipe,recipe.bench?3:2),recipe.bench);
   assert.equal(result?.out,recipe.out,`recipe output ${recipe.out} should match`);
   assert.equal(result?.n,recipe.n);
  }
