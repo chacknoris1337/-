@@ -1070,6 +1070,183 @@ class NoiseGenerator{
  }
 }
 
+/* Extra texture-pack blocks are ordinary placeable blocks, with face-specific art. */
+const TEXTURE_PACK_BLOCKS=[];
+const addTextureBlock=(name,side,top=side,bottom=side,other=side,kind='cube')=>TEXTURE_PACK_BLOCKS.push({name,faces:[side,top,bottom,other],kind});
+addTextureBlock('Наковальня','anvil_base.png','anvil_top_damaged_0.png','anvil_base.png');
+addTextureBlock('Маяк','beacon.png');
+addTextureBlock('Кровать','bed_feet_side.png','bed_feet_top.png','bed_feet_end.png','bed_head_side.png');
+addTextureBlock('Варочная стойка','brewing_stand.png','brewing_stand_base.png');
+addTextureBlock('Торт','cake_side.png','cake_top.png','cake_bottom.png');
+addTextureBlock('Морковь','carrots_stage_3.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Котёл','cauldron_side.png','cauldron_top.png','cauldron_bottom.png');
+addTextureBlock('Блок угля','coal_block.png');
+addTextureBlock('Какао-бобы','cocoa_stage_2.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Командный блок','command_block.png');
+addTextureBlock('Компаратор','comparator_off.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Датчик дневного света','daylight_detector_side.png','daylight_detector_top.png');
+addTextureBlock('Мёртвый куст','deadbush.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Подзол','dirt_podzol_side.png','dirt_podzol_top.png');
+addTextureBlock('Раздатчик','dispenser_front_horizontal.png','dispenser_front_vertical.png','dispenser_front_horizontal.png','dispenser_front_horizontal.png');
+addTextureBlock('Железная дверь','door_iron_lower.png','door_iron_upper.png');
+addTextureBlock('Папоротник высокий','double_plant_fern_bottom.png','double_plant_fern_top.png',undefined,undefined,'plant');
+addTextureBlock('Высокая трава','double_plant_grass_bottom.png','double_plant_grass_top.png',undefined,undefined,'plant');
+addTextureBlock('Пион высокий','double_plant_paeonia_bottom.png','double_plant_paeonia_top.png',undefined,undefined,'plant');
+addTextureBlock('Роза высокая','double_plant_rose_bottom.png','double_plant_rose_top.png',undefined,undefined,'plant');
+addTextureBlock('Подсолнух','double_plant_sunflower_front.png','double_plant_sunflower_top.png','double_plant_sunflower_bottom.png','double_plant_sunflower_back.png','plant');
+addTextureBlock('Сирень высокая','double_plant_syringa_bottom.png','double_plant_syringa_top.png',undefined,undefined,'plant');
+addTextureBlock('Яйцо дракона','dragon_egg.png');
+addTextureBlock('Выбрасыватель','dropper_front_horizontal.png','dropper_front_vertical.png','dropper_front_horizontal.png','dropper_front_horizontal.png');
+addTextureBlock('Изумрудный блок','emerald_block.png');
+addTextureBlock('Изумрудная руда','emerald_ore.png');
+addTextureBlock('Стол зачарования','enchanting_table_side.png','enchanting_table_top.png','enchanting_table_bottom.png');
+addTextureBlock('Эндерняк','end_stone.png');
+addTextureBlock('Рамка портала','endframe_side.png','endframe_top.png','endframe_side.png','endframe_eye.png');
+addTextureBlock('Аллиум','flower_allium.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Голубая орхидея','flower_blue_orchid.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Хьюстония','flower_houstonia.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Ромашка','flower_oxeye_daisy.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Пион','flower_paeonia.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Роза','flower_rose.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Оранжевый тюльпан','flower_tulip_orange.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Розовый тюльпан','flower_tulip_pink.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Красный тюльпан','flower_tulip_red.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Белый тюльпан','flower_tulip_white.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Цветочный горшок','flower_pot.png');
+addTextureBlock('Светящееся стекло','glowstone.png');
+addTextureBlock('Сноп сена','hay_block_side.png','hay_block_top.png','hay_block_top.png');
+addTextureBlock('Воронка','hopper_outside.png','hopper_top.png','hopper_inside.png');
+addTextureBlock('Железные прутья','iron_bars.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Проигрыватель','jukebox_side.png','jukebox_top.png');
+addTextureBlock('Лазуритный блок','lapis_block.png');
+addTextureBlock('Лазуритная руда','lapis_ore.png');
+addTextureBlock('Бревно акации','log_acacia.png','log_acacia_top.png');
+addTextureBlock('Листва акации','leaves_acacia_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Бревно тропического дерева','log_jungle.png','log_jungle_top.png');
+addTextureBlock('Листва тропического дерева','leaves_jungle_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Бревно тёмного дуба','log_big_oak.png','log_big_oak_top.png');
+addTextureBlock('Листва тёмного дуба','leaves_big_oak_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Дыня','melon_side.png','melon_top.png');
+addTextureBlock('Спавнер мобов','mob_spawner.png');
+addTextureBlock('Красный грибной блок','mushroom_block_skin_red.png','mushroom_block_inside.png','mushroom_block_inside.png','mushroom_block_skin_stem.png');
+addTextureBlock('Коричневый грибной блок','mushroom_block_skin_brown.png','mushroom_block_inside.png','mushroom_block_inside.png','mushroom_block_skin_stem.png');
+addTextureBlock('Мицелий','mycelium_side.png','mycelium_top.png');
+addTextureBlock('Блок адского кирпича','nether_brick.png');
+addTextureBlock('Нарост Нижнего мира','nether_wart_stage_2.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Незерак','netherrack.png');
+addTextureBlock('Нотный блок','noteblock.png');
+addTextureBlock('Поршень','piston_side.png','piston_top_normal.png','piston_bottom.png','piston_inner.png');
+addTextureBlock('Липкий поршень','piston_side.png','piston_top_sticky.png','piston_bottom.png','piston_inner.png');
+addTextureBlock('Картофель','potatoes_stage_3.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Тыква','pumpkin_side.png','pumpkin_top.png','pumpkin_top.png','pumpkin_face_on.png');
+addTextureBlock('Кварцевый блок','quartz_block_side.png','quartz_block_top.png','quartz_block_bottom.png');
+addTextureBlock('Резной кварцевый блок','quartz_block_side.png','quartz_block_chiseled_top.png','quartz_block_bottom.png','quartz_block_chiseled.png');
+addTextureBlock('Кварцевый блок в полоску','quartz_block_lines.png','quartz_block_lines_top.png','quartz_block_lines_top.png');
+addTextureBlock('Рельсы','rail_normal.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Золотые рельсы','rail_golden.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Рельсы-датчики','rail_detector.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Активирующие рельсы','rail_activator.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Редстоуновый блок','redstone_block.png');
+addTextureBlock('Редстоуновая руда','redstone_ore.png');
+addTextureBlock('Редстоуновая лампа','redstone_lamp_off.png');
+addTextureBlock('Горящая редстоуновая лампа','redstone_lamp_on.png');
+addTextureBlock('Редстоуновый факел','redstone_torch_off.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Горящий редстоуновый факел','redstone_torch_on.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Повторитель','repeater_off.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Включённый повторитель','repeater_on.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Красный песок','red_sand.png');
+addTextureBlock('Резной песчаник','sandstone_carved.png','sandstone_carved.png','sandstone_bottom.png');
+addTextureBlock('Гладкий песчаник','sandstone_smooth.png','sandstone_smooth.png','sandstone_bottom.png');
+addTextureBlock('Песок душ','soul_sand.png');
+addTextureBlock('Губка','sponge.png');
+addTextureBlock('Каменная плита','stone_slab_side.png','stone_slab_top.png','stone_slab_top.png');
+addTextureBlock('Резной каменный кирпич','stonebrick.png','stonebrick_carved.png');
+addTextureBlock('Треснувший каменный кирпич','stonebrick_cracked.png');
+addTextureBlock('Люк','trapdoor.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Растяжка','trip_wire_source.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Лоза','vine.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Кувшинка','waterlily.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Паутина','web.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Сухой куст','deadbush.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Наковальня · повреждённая II','anvil_base.png','anvil_top_damaged_1.png');
+addTextureBlock('Наковальня · повреждённая III','anvil_base.png','anvil_top_damaged_2.png');
+addTextureBlock('Кровать · изголовье','bed_head_side.png','bed_head_top.png','bed_feet_end.png','bed_head_end.png');
+addTextureBlock('Торт · срез','cake_inner.png','cake_top.png','cake_bottom.png');
+addTextureBlock('Морковь · росток','carrots_stage_0.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Морковь · молодая','carrots_stage_1.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Морковь · зрелая','carrots_stage_2.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Котёл · внутри','cauldron_side.png','cauldron_top.png','cauldron_bottom.png','cauldron_inner.png');
+addTextureBlock('Какао · стадия 1','cocoa_stage_0.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Какао · стадия 2','cocoa_stage_1.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Включённый компаратор','comparator_on.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Папоротник','fern.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Огонь','fire_layer_0.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Пламя · анимация','fire_layer_1.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Печь · горящая','furnace_side.png','furnace_top.png','furnace_side.png','furnace_front_on.png');
+addTextureBlock('Заснеженный дёрн','grass_side_snowed.png','grass_top.png');
+addTextureBlock('Травяной слой','grass_side_overlay.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Терракота','hardened_clay.png');
+addTextureBlock('Уплотнённый лёд','ice_packed.png');
+addTextureBlock('Рычаг','lever.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Берёзовая листва','leaves_birch_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Тропическая листва','leaves_jungle_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Берёзовые доски','planks_birch.png');
+addTextureBlock('Еловые доски','planks_spruce.png');
+addTextureBlock('Акациевые доски','planks_acacia.png');
+addTextureBlock('Тропические доски','planks_jungle.png');
+addTextureBlock('Доски тёмного дуба','planks_big_oak.png');
+addTextureBlock('Соединённый стебель дыни','melon_stem_connected.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Стебель дыни','melon_stem_disconnected.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Красный гриб','mushroom_red.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Нарост · стадия 1','nether_wart_stage_0.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Нарост · стадия 2','nether_wart_stage_1.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Картофель · стадия 1','potatoes_stage_0.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Картофель · стадия 2','potatoes_stage_1.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Картофель · стадия 3','potatoes_stage_2.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Тыква · пустая','pumpkin_side.png','pumpkin_top.png','pumpkin_top.png','pumpkin_face_off.png');
+addTextureBlock('Стебель тыквы соединённый','pumpkin_stem_connected.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Стебель тыквы','pumpkin_stem_disconnected.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Кварцевая руда','quartz_ore.png');
+addTextureBlock('Активирующие рельсы · включённые','rail_activator_powered.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Рельсы-датчики · включённые','rail_detector_powered.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Золотые рельсы · включённые','rail_golden_powered.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Изогнутые рельсы','rail_normal_turned.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Редстоуновая пыль · крест','redstone_dust_cross.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Редстоуновая пыль · линия','redstone_dust_line.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Сахарный тростник','reeds.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Саженец акации','sapling_acacia.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Саженец берёзы','sapling_birch.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Саженец тропического дерева','sapling_jungle.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Саженец тёмного дуба','sapling_roofed_oak.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Саженец ели','sapling_spruce.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Мшистый каменный кирпич','stonebrick_mossy.png');
+addTextureBlock('Растяжка','trip_wire.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Рамка предмета · фон','itemframe_background.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Портал','portal.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Панель из стекла','glass_pane_top.png',undefined,undefined,undefined,'glass');
+addTextureBlock('Влажная вспаханная земля','farmland_wet.png');
+addTextureBlock('Саженец дуба','sapling_oak.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва акации · декоративная','leaves_acacia.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва дуба · декоративная','leaves_oak.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва берёзы · декоративная','leaves_birch.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва джунглей · декоративная','leaves_jungle.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва ели · декоративная','leaves_spruce.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва тёмного дуба · декоративная','leaves_big_oak.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Редстоуновая пыль · крест с контуром','redstone_dust_cross_overlay.png',undefined,undefined,undefined,'flat');
+addTextureBlock('Редстоуновая пыль · линия с контуром','redstone_dust_line_overlay.png',undefined,undefined,undefined,'flat');
+
+for(const [key,label] of Object.entries({black:'чёрная',blue:'синяя',brown:'коричневая',cyan:'бирюзовая',gray:'серая',green:'зелёная',light_blue:'голубая',lime:'лаймовая',magenta:'пурпурная',orange:'оранжевая',pink:'розовая',purple:'фиолетовая',red:'красная',silver:'светло-серая',yellow:'жёлтая'})){
+ addTextureBlock(`Шерсть · ${label}`,`wool_colored_${key}.png`);
+ addTextureBlock(`Стекло · ${label}`,`glass_${key}.png`,undefined,undefined,undefined,'glass');
+ addTextureBlock(`Терракота · ${label}`,`hardened_clay_stained_${key}.png`);
+}
+for(const [key,label] of Object.entries({black:'чёрная',blue:'синяя',brown:'коричневая',cyan:'бирюзовая',gray:'серая',green:'зелёная',light_blue:'голубая',lime:'лаймовая',magenta:'пурпурная',orange:'оранжевая',pink:'розовая',purple:'фиолетовая',red:'красная',silver:'светло-серая',white:'белая',yellow:'жёлтая'})){
+ addTextureBlock(`Стеклянная панель · ${label}`,`glass_pane_top_${key}.png`,undefined,undefined,undefined,'glass');
+}
+addTextureBlock('Стекло · белое','glass_white.png',undefined,undefined,undefined,'glass');
+addTextureBlock('Терракота · белая','hardened_clay_stained_white.png');
+for(let stage=0;stage<8;stage++)addTextureBlock(`Пшеница · стадия ${stage+1}`,`wheat_stage_${stage}.png`,undefined,undefined,undefined,'plant');
+
 /* ==========================================================
    РЕЕСТР БЛОКОВ И ПРЕДМЕТОВ
    ========================================================== */
@@ -1297,9 +1474,15 @@ class BlockRegistry{
 
    drop:104
   };
+
+  for(let index=0;index<TEXTURE_PACK_BLOCKS.length;index++){
+   const id=105+index,entry=TEXTURE_PACK_BLOCKS[index],plant=entry.kind==='plant',glass=entry.kind==='glass',flat=entry.kind==='flat';
+   this.blocks[id]={id,name:entry.name,color:glass?'#b9ddec':'#9b947d',hardness:1.2,preferred:'pick',drop:id,plant,flat,solid:!plant&&!flat,transparent:plant||glass||flat,textureFaces:entry.faces.map((file,face)=>[file,id,face])};
+  }
  }
 
  get(id){
+
   return this.blocks[id]||this.blocks[0];
  }
 
@@ -1327,8 +1510,8 @@ class TextureGenerator{
 
   this.canvas=document.createElement("canvas");
 
-  this.canvas.width=512;
-  this.canvas.height=512;
+  this.canvas.width=1024;
+  this.canvas.height=1024;
 
   this.ctx=this.canvas.getContext("2d");
 
@@ -1355,8 +1538,8 @@ class TextureGenerator{
 
     this.ctx.drawImage(
      tile,
-     index%32*16,
-     F(index/32)*16
+     index%64*16,
+     F(index/64)*16
     );
 
     if(face===0){
@@ -1404,23 +1587,35 @@ class TextureGenerator{
    ['gold_block.png',27,0],['gold_ore.png',23,0],['gravel.png',6,0],
    ['grass_side.png',1,0],['grass_top.png',1,1],['ice.png',9,0],
    ['farmland_dry.png',46,1],['flower_dandelion.png',35,0],
-   ['obsidian.png',38,0],['diamond_ore.png',24,0],['diamond_block.png',28,0],['glowstone.png',42,0]
+   ['obsidian.png',38,0],['diamond_ore.png',24,0],['diamond_block.png',28,0],['glowstone.png',42,0],
+   ['water_flow.png',10,3],['lava_flow.png',11,3]
   ];
+  for(const block of reg.blocks)if(block?.textureFaces)overrides.push(...block.textureFaces);
+  const imageCache=new Map();
+  const loadTextureImage=file=>{
+   if(!imageCache.has(file))imageCache.set(file,new Promise(resolve=>{
+    const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>resolve(null);
+    image.src='/textures/incoming/'+file;
+   }));
+   return imageCache.get(file);
+  };
+  const textureLoads=[];
   for(const [file,id,face] of overrides){
    const tileIndex=this.tiles[id]?.[face];
    if(tileIndex===undefined)continue;
-   const image=new Image();
-   image.onload=()=>{
-    const x=tileIndex%32*16,y=F(tileIndex/32)*16;
+   textureLoads.push(loadTextureImage(file).then(image=>{
+    if(!image)return;
+    const x=tileIndex%64*16,y=F(tileIndex/64)*16;
     this.ctx.clearRect(x,y,16,16);
     this.ctx.drawImage(image,x,y,16,16);
-    this.texture.needsUpdate=true;
-    const icon=document.createElement('canvas');icon.width=16;icon.height=16;
-    icon.getContext('2d').drawImage(image,0,0,16,16);
-    this.icons[id]=icon.toDataURL();
-   };
-   image.src='/textures/incoming/'+file;
+    if(face===0){
+     const icon=document.createElement('canvas');icon.width=16;icon.height=16;
+     icon.getContext('2d').drawImage(image,0,0,16,16);
+     this.icons[id]=icon.toDataURL();
+    }
+   }));
   }
+  Promise.all(textureLoads).then(()=>{this.texture.needsUpdate=true});
  }
 
  draw(b,face){
@@ -1969,16 +2164,16 @@ class TextureGenerator{
 
   const index=list[face]??list[0];
 
-  const x=index%32;
-  const y=F(index/32);
+  const x=index%64;
+  const y=F(index/64);
 
   const e=.002;
 
   return[
-   (x+e)/32,
-   1-(y+1-e)/32,
-   (x+1-e)/32,
-   1-(y+e)/32
+   (x+e)/64,
+   1-(y+1-e)/64,
+   (x+1-e)/64,
+   1-(y+e)/64
   ];
  }
 }
@@ -2639,7 +2834,7 @@ class ChunkMesher{
      const buf=buffers[
       glow?2:
       id===10?1:
-      id===9||id===18?3:0
+      (b.transparent||b.flat)?3:0
      ];
 
      const depth=maxY-y;
@@ -2647,6 +2842,14 @@ class ChunkMesher{
      const caveLight=glow
       ?1
       :Math.max(.33,1-depth*.043);
+
+     if(b.flat){
+      const uv=game.tex.uv(id,0);
+      const points=[[x,y+.035,z],[x+1,y+.035,z],[x+1,y+.035,z+1],[x,y+.035,z+1]];
+      quad(buf,points,[0,1,0],uv,[1,1,1,1]);
+      quad(buf,[points[3],points[2],points[1],points[0]],[0,-1,0],uv,[1,1,1,1]);
+      continue;
+     }
 
      if(b.plant){
 
@@ -5235,7 +5438,8 @@ class AudioManager{
 
 function itemGeometry(id,size=1){
 
- const flatItem=!!game.reg.get(id).item||id===32;
+ const blockInfo=game.reg.get(id);
+ const flatItem=!!blockInfo.item||!!blockInfo.plant||!!blockInfo.flat||id===32;
  const geometry=flatItem
   ?new THREE.PlaneGeometry(size*.88,size*.88)
   :new THREE.BoxGeometry(size,size,size);
@@ -9608,6 +9812,9 @@ class Game{
 
   this.crackCanvas.width=32;
   this.crackCanvas.height=32;
+  this.crackImages=Array.from({length:10},(_,stage)=>{
+   const image=new Image();image.src=`/textures/incoming/destroy_stage_${stage}.png`;return image;
+  });
 
   this.crackTexture=new THREE.CanvasTexture(
    this.crackCanvas
@@ -9668,48 +9875,23 @@ class Game{
   const stage=clamp(
    F(progress*10),
    0,
-   10
+   9
   );
 
   if(stage===this.crackStage)return;
 
   this.crackStage=stage;
 
-  const ctx=this.crackCanvas.getContext("2d");
-
-  ctx.clearRect(0,0,32,32);
-
-  const r=rng(719);
-
-  ctx.strokeStyle="#211c19";
-
-  ctx.lineWidth=1.5;
-
-  for(let i=0;i<=stage;i++){
-
-   let x=16+(r()-.5)*8;
-
-   let y=16+(r()-.5)*8;
-
-   const angle=r()*TAU;
-
-   ctx.beginPath();
-
-   ctx.moveTo(x,y);
-
-   for(let j=0;j<4;j++){
-
-    x+=Math.cos(angle)*4+(r()-.5)*5;
-
-    y+=Math.sin(angle)*4+(r()-.5)*5;
-
-    ctx.lineTo(F(x),F(y));
-   }
-
-   ctx.stroke();
-  }
-
-  this.crackTexture.needsUpdate=true;
+  const drawStage=()=>{
+   const ctx=this.crackCanvas.getContext('2d');
+   ctx.clearRect(0,0,32,32);
+   const image=this.crackImages[stage];
+   if(image?.complete&&image.naturalWidth)ctx.drawImage(image,0,0,32,32);
+   this.crackTexture.needsUpdate=true;
+  };
+  const image=this.crackImages[stage];
+  if(image?.complete&&image.naturalWidth)drawStage();
+  else if(image)image.onload=()=>{if(this.crackStage===stage)drawStage()};
  }
 
  createHand(){

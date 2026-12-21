@@ -7,7 +7,7 @@ const PORT = Number(process.env.PORT || 3000);
 const MAX_ROOMS = 1000;
 const MAX_EDITS_PER_ROOM = 50000;
 const MAX_TOTAL_EDITS = 500000;
-const MAX_BLOCK_ID = 104;
+const MAX_BLOCK_ID = 400;
 const MOB_HEALTH=[12,10,5,5,14,24,9,16,7,12];
 const MOB_DROPS=[[[59,2]],[[59,1],[33,1]],[[59,1]],[[59,1]],[[59,2]],[[4,1],[51,1]],[[51,1]],[[51,1],[55,1]],[[32,1]],[[37,2]]];
 const clients = new Map();
@@ -269,7 +269,7 @@ const server = http.createServer((req, res) => {
   }
   if(req.method==='GET'&&url.pathname.startsWith('/textures/incoming/')){
     const file=path.basename(url.pathname.slice('/textures/incoming/'.length));
-    if(!/^[a-z0-9_]+\\.png$/i.test(file)){res.writeHead(404);return res.end('Not found')}
+    if(!/^[a-z0-9_]+\.png$/i.test(file)){res.writeHead(404);return res.end('Not found')}
     const asset=path.join(__dirname,'textures','incoming',file);
     if(!fs.existsSync(asset)){res.writeHead(404);return res.end('Not found')}
     res.writeHead(200,{'Content-Type':'image/png','Cache-Control':'public, max-age=86400'});return fs.createReadStream(asset).pipe(res);

@@ -81,6 +81,9 @@ test('server replicates block changes and includes them in the next join snapsho
     }
   });
   await waitForHealth(port, child);
+  const textureResponse=await fetch(`http://127.0.0.1:${port}/textures/incoming/wool_colored_cyan.png`);
+  assert.equal(textureResponse.status,200);
+  assert.equal(textureResponse.headers.get('content-type'),'image/png');
   const response = await fetch(`http://127.0.0.1:${port}/api/rooms`, {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name: 'Shared edits test' })
@@ -131,10 +134,10 @@ test('server replicates block changes and includes them in the next join snapsho
   assert.deepEqual(rejectedMovement.position,{x:10,y:20,z:10,yaw:0});
   const blockB = waitMessage(b, 'block:update');
   const blockAckA=waitMessage(a,'block:update');
-  const blockAction={type:'block:update',actionId:'block-action-0001',x:10,y:20,z:10,id:3};
+  const blockAction={type:'block:update',actionId:'block-action-0001',x:10,y:20,z:10,id:336};
   a.send(JSON.stringify(blockAction));
   const [update,ackA]=await Promise.all([blockB,blockAckA]);
-  assert.deepEqual([update.x, update.y, update.z, update.id], [10, 20, 10, 3]);
+  assert.deepEqual([update.x, update.y, update.z, update.id], [10, 20, 10, 336]);
   assert.equal(ackA.revision,1);
   const replayed=waitMessage(a,'block:update');
   a.send(JSON.stringify(blockAction));
@@ -217,6 +220,8 @@ test('server replicates block changes and includes them in the next join snapsho
   const lateWelcome=waitMessage(late,'welcome');
   late.send(JSON.stringify({type:'join',name:'late',playerId:'stable-profile-0004',room:room.id}));
   const lateSnapshot=await lateWelcome;
+  const importedTextureBlockIndex=10+10*16+20*256;
+  assert.equal(lateSnapshot.world.changes['0,0'][importedTextureBlockIndex],336);
   const racedIndex=11+10*16+20*256;
   assert.equal(lateSnapshot.world.changes['0,0'][racedIndex],4);
   assert.equal(lateSnapshot.world.revision,2);
@@ -244,7 +249,7 @@ test('server replicates block changes and includes them in the next join snapsho
   c.send(JSON.stringify({ type: 'join', name: 'C', playerId: 'stable-profile-0003', room: room.id }));
   const snapshot = await welcomeC;
   const index = 10 + 10 * 16 + 20 * 256;
-  assert.equal(snapshot.world.changes['0,0'][index], 3);
+  assert.equal(snapshot.world.changes['0,0'][index], 336);
   const telemetryResponse=await fetch(`http://127.0.0.1:${port}/metrics`);
   assert.equal(telemetryResponse.status,200);
   const telemetry=await telemetryResponse.json();
