@@ -1393,7 +1393,7 @@ class TextureGenerator{
    ['bedrock.png',39,0],['brick.png',19,0],['coal_ore.png',21,0],['cobblestone.png',4,0],
    ['dirt.png',2,0],['clay.png',7,0],['planks_oak.png',17,0],['bookshelf.png',104,0],
    ['door_wood_lower.png',43,0],['door_wood_upper.png',43,1],
-   ['cactus_side.png',34,0],['cactus_top.png',34,1],['cactus_bottom.png',34,2]
+   ['cactus_side.png',34,0],['cactus_top.png',34,1],['cactus_bottom.png',34,2],
    ['gold_block.png',27,0],['gold_ore.png',23,0],['gravel.png',6,0],
    ['grass_side.png',1,0],['grass_top.png',1,1],['ice.png',9,0],
    ['farmland_dry.png',46,1],['flower_dandelion.png',35,0]
@@ -5193,13 +5193,16 @@ class AudioManager{
 
 function itemGeometry(id,size=1){
 
- const geometry=new THREE.BoxGeometry(
-  size,size,size
- );
+ const flatItem=!!game.reg.get(id).item;
+ const geometry=flatItem
+  ?new THREE.PlaneGeometry(size*.88,size*.88)
+  :new THREE.BoxGeometry(size,size,size);
+ geometry.userData.flatItem=flatItem;
 
  const uv=geometry.attributes.uv;
+ const faceCount=flatItem?1:6;
 
- for(let i=0;i<6;i++){
+ for(let i=0;i<faceCount;i++){
 
   const rect=game.tex.uv(
    id,
@@ -5268,6 +5271,7 @@ class ItemManager{
    geometry,
    this.material
   );
+  if(geometry.userData.flatItem)mesh.quaternion.copy(game.camera.quaternion);
 
   mesh.position.copy(pos);
 
@@ -5337,14 +5341,14 @@ class ItemManager{
     if(item.targetPos)mesh.position.lerp(item.targetPos,1-Math.exp(-dt*12));
     if(item.pickupPending&&performance.now()-item.pickupRequestedAt>5000)item.pickupPending=false;
     if(item.id&&window.VoxelCraftNetwork?.connected&&mesh.position.distanceTo(center)<1.55&&item.age>.65&&!p.dead&&!item.pickupPending&&this.canAccept(item.stack)){item.pickupPending=true;item.pickupRequestedAt=performance.now();window.VoxelCraftNetwork.pickupItem(item.id)}
-    mesh.rotation.y+=dt*1.8;
+    if(mesh.userData.flatItem)mesh.quaternion.copy(game.camera.quaternion);else mesh.rotation.y+=dt*1.8;
     continue;
    }
    const velocity=item.velocity;
    velocity.y=Math.max(-12,velocity.y-14*dt);
    const next=mesh.position.clone().addScaledVector(velocity,dt);
    if(game.world.solid(F(next.x),F(next.y-.14),F(next.z))){velocity.y=0;velocity.x*=.85;velocity.z*=.85}else mesh.position.copy(next);
-   mesh.rotation.y+=dt*1.8;
+   if(mesh.userData.flatItem)mesh.quaternion.copy(game.camera.quaternion);else mesh.rotation.y+=dt*1.8;
    if(item.shared){
     if(item.localOwner&&item.id&&window.VoxelCraftNetwork?.connected){item.moveTimer+=dt;if(item.moveTimer>=.15){item.moveTimer=0;window.VoxelCraftNetwork.moveItem(item)}}
     if(item.pickupPending&&performance.now()-item.pickupRequestedAt>5000)item.pickupPending=false;
