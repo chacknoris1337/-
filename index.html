@@ -4568,13 +4568,20 @@ class Player{
 
   }else if(water){
 
-   const target=
-    keyDown(keys,'jump')?4:
-    crouch?-3:-.7;
+   if(keyDown(keys,'jump')){
 
-   this.vel.y+=(
-    target-this.vel.y
-   )*Math.min(1,dt*5);
+    // A swim jump needs an immediate upward impulse so players can clear
+    // the waterline and climb onto a one-block shore, even while airborne.
+    this.vel.y=Math.max(this.vel.y,5.4);
+
+   }else{
+
+    const target=crouch?-3:-.35;
+
+    this.vel.y+=(
+     target-this.vel.y
+    )*Math.min(1,dt*3.5);
+   }
 
    this.fallStart=this.pos.y;
 
