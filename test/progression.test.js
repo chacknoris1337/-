@@ -14,7 +14,7 @@ const crafting=new Function('game',`${html.slice(craftStart,craftEnd)};return ne
 function reachableProgression(){
  const items=new Set([12,13,14]); // logs are produced by generated trees
  const mineable=[
-  [3,4],[21,51],[25,25],[22,52],[23,53],[24,55]
+  [3,4],[21,51],[25,25],[22,22],[23,23],[24,55]
  ];
  let bestTier=0,changed=true,iterations=0;
  while(changed&&iterations++<100){
@@ -49,8 +49,13 @@ test('survival progression reaches each tool tier from generated wood and mined 
  for(const id of [17,29,50,52,53,54,55])assert.ok(items.has(id),`progression resource ${id} should be reachable`);
 });
 
-test('ore access gates cannot be bypassed before the required tool tier',()=>{
+test('iron and gold ore drops feed their existing furnace recipes',()=>{
+ assert.equal(registry.get(22).drop,22);
+ assert.equal(registry.get(23).drop,23);
+ assert.equal(crafting.smelt[22],52);
+ assert.equal(crafting.smelt[23],53);
  const {items}=reachableProgression();
+ for(const id of [22,23])assert.ok(items.has(id),`raw ore ${id} should be mineable`);
  assert.equal(registry.get(22).minToolTier,2);
  assert.equal(registry.get(23).minToolTier,3);
  assert.equal(registry.get(24).minToolTier,3);
