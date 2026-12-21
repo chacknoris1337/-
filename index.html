@@ -1136,11 +1136,11 @@ addTextureBlock('Проигрыватель','jukebox_side.png','jukebox_top.png
 addTextureBlock('Лазуритный блок','lapis_block.png');
 addTextureBlock('Лазуритная руда','lapis_ore.png');
 addTextureBlock('Бревно акации','log_acacia.png','log_acacia_top.png');
-addTextureBlock('Листва акации','leaves_acacia_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва акации','leaves_acacia_opaque.png');
 addTextureBlock('Бревно тропического дерева','log_jungle.png','log_jungle_top.png');
-addTextureBlock('Листва тропического дерева','leaves_jungle_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва тропического дерева','leaves_jungle_opaque.png');
 addTextureBlock('Бревно тёмного дуба','log_big_oak.png','log_big_oak_top.png');
-addTextureBlock('Листва тёмного дуба','leaves_big_oak_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва тёмного дуба','leaves_big_oak_opaque.png');
 addTextureBlock('Дыня','melon_side.png','melon_top.png');
 addTextureBlock('Спавнер мобов','mob_spawner.png');
 addTextureBlock('Красный грибной блок','mushroom_block_skin_red.png','mushroom_block_inside.png','mushroom_block_inside.png','mushroom_block_skin_stem.png');
@@ -1203,8 +1203,8 @@ addTextureBlock('Травяной слой','grass_side_overlay.png',undefined,u
 addTextureBlock('Терракота','hardened_clay.png');
 addTextureBlock('Уплотнённый лёд','ice_packed.png');
 addTextureBlock('Рычаг','lever.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Берёзовая листва','leaves_birch_opaque.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Тропическая листва','leaves_jungle_opaque.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Берёзовая листва','leaves_birch_opaque.png');
+addTextureBlock('Тропическая листва','leaves_jungle_opaque.png');
 addTextureBlock('Берёзовые доски','planks_birch.png');
 addTextureBlock('Еловые доски','planks_spruce.png');
 addTextureBlock('Акациевые доски','planks_acacia.png');
@@ -1241,12 +1241,12 @@ addTextureBlock('Портал','portal.png',undefined,undefined,undefined,'plant
 addTextureBlock('Панель из стекла','glass_pane_top.png',undefined,undefined,undefined,'glass');
 addTextureBlock('Влажная вспаханная земля','farmland_wet.png');
 addTextureBlock('Саженец дуба','sapling_oak.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Листва акации · декоративная','leaves_acacia.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Листва дуба · декоративная','leaves_oak.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Листва берёзы · декоративная','leaves_birch.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Листва джунглей · декоративная','leaves_jungle.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Листва ели · декоративная','leaves_spruce.png',undefined,undefined,undefined,'plant');
-addTextureBlock('Листва тёмного дуба · декоративная','leaves_big_oak.png',undefined,undefined,undefined,'plant');
+addTextureBlock('Листва акации · декоративная','leaves_acacia.png');
+addTextureBlock('Листва дуба · декоративная','leaves_oak.png');
+addTextureBlock('Листва берёзы · декоративная','leaves_birch.png');
+addTextureBlock('Листва джунглей · декоративная','leaves_jungle.png');
+addTextureBlock('Листва ели · декоративная','leaves_spruce.png');
+addTextureBlock('Листва тёмного дуба · декоративная','leaves_big_oak.png');
 addTextureBlock('Редстоуновая пыль · крест с контуром','redstone_dust_cross_overlay.png',undefined,undefined,undefined,'flat');
 addTextureBlock('Редстоуновая пыль · линия с контуром','redstone_dust_line_overlay.png',undefined,undefined,undefined,'flat');
 
@@ -1365,7 +1365,7 @@ class BlockRegistry{
      id===0||
      plant||
      liquid||
-     [9,15,16,18].includes(id)
+     [9,18].includes(id)
    };
   });
 
